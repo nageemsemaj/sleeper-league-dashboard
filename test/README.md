@@ -35,9 +35,19 @@ week, one trade, one FAAB claim, a traded future pick, and a completed rookie dr
 | Efficiency never exceeds 100% | a broken optimal-lineup solver |
 | Streak never exceeds weeks played | an in-progress week counted as a result |
 | Trades and History tabs render | breakage only reachable behind a tab |
+| Playoff odds sum to spots x 100 | a seeding or tiebreak bug in the simulation |
+| Every row carries a known status tag | a tag falling through to undefined |
+| Nothing clinched or eliminated in week 3 | the exact arithmetic calling a race too early |
+| Odds table fits 390px without scrolling | the Status column drifting off a phone screen |
+| Divisional assumption and tiebreak stated | the model quietly guessing a league's rules |
 
 ## Adding a case
 
 Prefer asserting something a **user would notice**. The column-visibility checks exist
 because a CSS rule once hid the Luck column on phones, which no logic test would have
-found.
+found. The playoff-odds width check exists for the same reason: the Status tag is the
+point of that table, and it was scrolling off a phone screen while every logic test passed.
+
+Note that `fixtures.matchups()` returns **pairings with `points: 0`** for unplayed weeks,
+matching the real API. Returning `[]` there would hide the remaining schedule and with it
+the entire playoff-odds feature.

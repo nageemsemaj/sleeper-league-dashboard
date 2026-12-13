@@ -121,6 +121,35 @@ const run = async () => {
   const streakN = (streakText.match(/won (\d+) straight/) || [])[1];
   check('streak excludes the live week', !streakN || +streakN <= F.EXPECT.WEEKS_PLAYED, 'reported ' + streakN + ' with only ' + F.EXPECT.WEEKS_PLAYED + ' played');
 
+  // --- playoff odds: the percentages are a model, the tags are arithmetic ---
+  const poVisible = await page.isVisible('#sec-playoffs');
+  check('Playoff Odds section renders', poVisible, 'section hidden with ' + (F.EXPECT.LAST_REG - F.EXPECT.WEEKS_PLAYED) + ' weeks still to play');
+  if (poVisible) {
+    const poRows = await page.$$eval('#sec-playoffs table tbody tr', rs => rs.map(r => [...r.children].map(c => c.textContent.trim())));
+    check('every team gets a row', poRows.length === F.EXPECT.TEAMS, 'got ' + poRows.length);
+    // Exactly N teams make the playoffs in every simulated season, so the odds across
+    // the league must total N x 100. A drift here means the seeding logic is wrong.
+    const sum = poRows.reduce((a, r) => a + (parseFloat((r[3].match(/(\d+(?:\.\d+)?)%/) || [])[1]) || (/>99/.test(r[3]) ? 100 : 0)), 0);
+    check('odds sum to the number of playoff spots', Math.abs(sum - F.EXPECT.PLAYOFF_SPOTS * 100) < 6, 'summed to ' + sum.toFixed(1) + '%, expected ~' + F.EXPECT.PLAYOFF_SPOTS * 100);
+    const tags = poRows.map(r => r[4]);
+    check('every row carries a status tag', tags.every(t => ['Clinched', 'Eliminated', 'Must win', 'In the hunt'].includes(t)), JSON.stringify(tags));
+    // Week 3 of 14: nothing can possibly be decided yet. If the exact arithmetic ever
+    // starts calling a race this early, it is wrong, not merely optimistic.
+    check('nothing is clinched or eliminated in week 3', !tags.some(t => t === 'Clinched' || t === 'Eliminated'), JSON.stringify(tags));
+    const poCols = await page.$$eval('#sec-playoffs table thead th', ths => ths.filter(t => getComputedStyle(t).display !== 'none').map(t => t.textContent.trim()));
+    check('Odds and Status survive on a phone', poCols.includes('Odds') && poCols.includes('Status'), 'visible: ' + poCols.join(','));
+    const poTxt = (await page.textContent('#sec-playoffs')) || '';
+    // The Status tag is the point of the table, and a column that needs a sideways
+    // drag to reach is a column most people never see.
+    const fit = await page.evaluate(() => {
+      const t = document.querySelector('#sec-playoffs table.st');
+      return { table: t.scrollWidth, card: t.closest('.card').clientWidth };
+    });
+    check('the table fits a phone without sideways scrolling', fit.table <= fit.card + 1, `table ${fit.table}px in a ${fit.card}px card`);
+    check('the divisional assumption is stated on screen', /divisions/.test(poTxt) && /top \d+ overall/.test(poTxt), poTxt.slice(0, 120));
+    check('the tiebreaker is stated on screen', /wins, then points for/.test(poTxt), poTxt.slice(0, 120));
+  }
+
   // --- other tabs must render too ---
   for (const [tab, sel, label] of [['Trades', '#sec-eval', 'Trade evaluator'], ['History', '#sec-champs', 'History']]) {
     await page.click(`button.tab:has-text("${tab}")`);

@@ -4,6 +4,7 @@ export const LEAGUE_ID = '1000000000000000001';
 export const PREV_LEAGUE_ID = '1000000000000000000';
 const TEAMS = 12;
 const WEEKS_PLAYED = 3;
+const LAST_REG = 14;        // playoff_week_start 15 means week 14 ends the regular season
 
 const POS = ['QB', 'RB', 'RB', 'WR', 'WR', 'TE', 'RB', 'WR', 'QB', 'TE'];
 export const players = {};
@@ -52,7 +53,24 @@ export const rosters = Array.from({ length: TEAMS }, (_, i) => {
 });
 
 export function matchups(week) {
-  if (week > WEEKS_PLAYED) return [];
+  if (week > LAST_REG) return [];
+  if (week > WEEKS_PLAYED) {
+    // The real API returns the PAIRINGS for an unplayed week with points 0, which is
+    // what the playoff-odds model reads to learn the remaining schedule. Returning []
+    // here (as this fixture used to) would have hidden the whole feature from the test.
+    // Rotate the pairings so teams meet different opponents, like a real schedule.
+    const ids = rosters.map(r => r.roster_id);
+    const rot = ids.slice(1);
+    const shift = (week - 1) % rot.length;
+    const ord = [ids[0], ...rot.slice(shift), ...rot.slice(0, shift)];
+    const mid = {};
+    for (let i = 0; i < ord.length; i += 2) { mid[ord[i]] = i / 2 + 1; mid[ord[i + 1]] = i / 2 + 1; }
+    return rosters.map(r => ({
+      roster_id: r.roster_id, matchup_id: mid[r.roster_id], points: 0,
+      starters: r.starters, players: r.players,
+      starters_points: r.starters.map(() => 0), players_points: {}
+    }));
+  }
   return rosters.map(r => {
     const pts = score(r.roster_id, week);
     const pp = {};
@@ -149,4 +167,4 @@ export const nflState = {
   season: String(new Date().getFullYear())
 };
 
-export const EXPECT = { TEAMS, WEEKS_PLAYED };
+export const EXPECT = { TEAMS, WEEKS_PLAYED, LAST_REG, PLAYOFF_SPOTS: 6 };

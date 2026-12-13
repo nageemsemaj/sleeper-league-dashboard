@@ -375,6 +375,19 @@ table.ht tr:hover td{background:var(--card-h)}
 .nick{font-size:.66rem;font-style:italic;color:var(--ylw);background:rgba(234,179,8,.1);border:1px solid rgba(234,179,8,.22);padding:1px 5px;border-radius:99px;margin-left:5px;white-space:nowrap}
 .div-head{font-size:.68rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--acc);padding:10px 11px 5px}
 .div-head td{border-bottom:1px solid var(--brd)!important}
+.cell-main{font-weight:600}
+.cell-sub{font-size:.66rem;color:var(--tm);margin-top:1px;white-space:nowrap}
+.lk-badge{font-size:.6rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:1px 6px;border-radius:99px}
+.lk-vlucky{background:rgba(234,179,8,.18);color:#facc15}
+.lk-lucky{background:rgba(34,197,94,.15);color:#4ade80}
+.lk-fair{background:rgba(148,163,184,.12);color:var(--ts)}
+.lk-unlucky{background:rgba(249,115,22,.15);color:#fb923c}
+.lk-robbed{background:rgba(239,68,68,.16);color:#f87171}
+.lkbar{position:relative;height:5px;background:var(--brd);border-radius:99px;margin-top:5px;min-width:54px}
+.lkbar-mid{position:absolute;left:50%;top:-1px;width:1px;height:7px;background:var(--tm);opacity:.6}
+.lkbar-fill{position:absolute;top:0;height:5px;border-radius:99px}
+.effbar{height:5px;background:var(--brd);border-radius:99px;margin-top:5px;overflow:hidden;min-width:54px}
+.effbar-fill{height:5px;border-radius:99px}
 .luck-callouts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px;margin-bottom:14px}
 .luck-card{background:var(--card);border:1px solid var(--brd);border-radius:var(--rad);padding:12px 15px}
 .luck-card-label{font-size:.64rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--tm)}
@@ -466,7 +479,7 @@ header p{font-size:.72rem;line-height:1.7}
 .trade-divider{display:none}
 .cgrid{grid-template-columns:repeat(2,1fr)}
 .mgr{grid-template-columns:repeat(2,1fr)}
-table.st th:nth-child(n+5),table.st td:nth-child(n+5){display:none}
+table.st:not(.st-keep) th:nth-child(n+5),table.st:not(.st-keep) td:nth-child(n+5){display:none}
 .hist-grid{grid-template-columns:1fr}
 .profile-grid{grid-template-columns:1fr}
 .agr2{grid-template-columns:repeat(2,1fr)}
@@ -1330,11 +1343,12 @@ function renderEfficiency(){
   const nameOf=rid=>{const r=S.rosters.find(x=>x.roster_id===rid);return r?dn(r):'Team '+rid;};
   const worst=rows.reduce((acc,r)=>(r.worst&&(!acc||r.worst.lost>acc.worst.lost))?r:acc,null);
   const body=rows.map((r,i)=>{
-    const cls=r.eff>=0.95?'luck-hot':r.eff<0.85?'luck-cold':'luck-even';
-    return`<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td style="font-weight:600">${nameOf(r.rid)}</td><td>${r.actual.toFixed(1)}</td><td>${r.optimal.toFixed(1)}</td><td class="${cls}">${(r.eff*100).toFixed(1)}%</td><td class="luck-cold">${r.lost.toFixed(1)}</td></tr>`;
+    const b=effBadge(r.eff);
+    const pct=Math.max(2,Math.min(100,r.eff*100));
+    const col=r.eff>=0.95?'#4ade80':r.eff>=0.90?'#60a5fa':r.eff>=0.85?'#fb923c':'#f87171';
+    return`<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td style="font-weight:600">${nameOf(r.rid)}</td><td><div class="cell-main">${(r.eff*100).toFixed(1)}% <span class="lk-badge ${b.c}">${b.t}</span></div><div class="effbar"><div class="effbar-fill" style="width:${pct}%;background:${col}"></div></div></td><td><div class="cell-main luck-cold">${r.lost.toFixed(0)}</div><div class="cell-sub">left on bench</div></td></tr>`;
   }).join('');
-  const callout=worst&&worst.worst?`<div class="luck-callouts"><div class="luck-card"><div class="luck-card-label">Costliest week</div><div class="luck-card-name">${nameOf(worst.rid)} · Week ${worst.worst.week}</div><div class="luck-card-sub">Started ${worst.worst.actual.toFixed(1)} of a possible ${worst.worst.opt.toFixed(1)} · <span class="luck-cold">-${worst.worst.lost.toFixed(1)}</span></div></div></div>`:'';
-  wrap.innerHTML=`${callout}<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>🪑</span><div><strong>Max PF</strong> is what you'd have scored starting the perfect lineup every week. <strong>Efficiency</strong> is how close you got. The gap is points left on your bench, and unlike luck, it's entirely yours.</div></div><div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st"><thead><tr><th>#</th><th>Manager</th><th>PF</th><th>Max PF</th><th>Eff</th><th>Left on Bench</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  wrap.innerHTML=`${callout}<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>\ud83e\ude91</span><div><strong>Efficiency</strong> is the share of your possible points you actually started. 100% means you never left a better option on the bench. Unlike luck, this one is entirely yours.</div></div><div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st st-keep"><thead><tr><th>#</th><th>Manager</th><th>Efficiency</th><th>Points Lost</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 // ══════════ Waiver / FAAB spending ══════════
@@ -1378,7 +1392,7 @@ function renderWaivers(){
     const pct=budget?Math.round((t.spent/budget)*100):0;
     return`<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td style="font-weight:600">${nameOf(t.rid)}</td><td>$${t.spent}</td><td>$${left}</td><td>${pct}%</td><td>${t.n}</td><td style="color:var(--ts)">${t.best?t.best.name:'—'}</td></tr>`;
   }).join('');
-  wrap.innerHTML=`${cards.length?`<div class="luck-callouts">${cards.join('')}</div>`:''}<div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st"><thead><tr><th>#</th><th>Manager</th><th>Spent</th><th>Left</th><th>Used</th><th>Claims</th><th>Best Buy</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  wrap.innerHTML=`${cards.length?`<div class="luck-callouts">${cards.join('')}</div>`:''}<div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st st-keep"><thead><tr><th>#</th><th>Manager</th><th>Spent</th><th>Left</th><th>Used</th><th>Claims</th><th>Best Buy</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 // ══════════ Future pick inventory ══════════
@@ -1488,6 +1502,20 @@ function computeAllPlay(){
   return out;
 }
 function luckCls(v){return v>=0.75?'luck-hot':v<=-0.75?'luck-cold':'luck-even';}
+// Plain words instead of asking the reader to interpret a decimal.
+function luckBadge(v){
+  if(v>=2)return{t:'Very lucky',c:'lk-vlucky'};
+  if(v>=1)return{t:'Lucky',c:'lk-lucky'};
+  if(v<=-2)return{t:'Robbed',c:'lk-robbed'};
+  if(v<=-1)return{t:'Unlucky',c:'lk-unlucky'};
+  return{t:'Fair',c:'lk-fair'};
+}
+function effBadge(e){
+  if(e>=0.95)return{t:'Sharp',c:'lk-lucky'};
+  if(e>=0.90)return{t:'Solid',c:'lk-fair'};
+  if(e>=0.85)return{t:'Leaky',c:'lk-unlucky'};
+  return{t:'Costly',c:'lk-robbed'};
+}
 function renderLuck(){
   const sec=document.getElementById('sec-luck');
   const wrap=document.getElementById('luck-wrap');
@@ -1502,18 +1530,20 @@ function renderLuck(){
   const luckiest=[...rows].sort((a,b)=>b.luck-a.luck)[0];
   const unluckiest=[...rows].sort((a,b)=>a.luck-b.luck)[0];
   const nameOf=rid=>{const r=S.rosters.find(x=>x.roster_id===rid);return r?dn(r):'Team '+rid;};
+  const maxAbs=Math.max(1,...rows.map(r=>Math.abs(r.luck)));
   const body=rows.map((r,i)=>{
-    const lk=r.luck;
-    const sign=lk>0?'+':'';
-    return`<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td style="font-weight:600">${nameOf(r.rid)}</td><td style="color:var(--ts)">${r.actualW}-${r.actualL}${r.actualT?'-'+r.actualT:''}</td><td>${r.apW}-${r.apL}${r.apT?'-'+r.apT:''}</td><td>${(r.apPct*100).toFixed(1)}%</td><td>${r.expW.toFixed(1)}</td><td class="${luckCls(lk)}">${sign}${lk.toFixed(1)}</td></tr>`;
+    const lk=r.luck,sign=lk>0?'+':'';
+    const games=r.actualW+r.actualL+(r.actualT||0);
+    const expL=Math.max(0,games-r.expW);
+    const b=luckBadge(lk);
+    // diverging bar: how this team's luck compares with the biggest swing in the league
+    const pct=Math.min(50,Math.abs(lk)/maxAbs*50);
+    const fill=lk>=0
+      ? `<div class="lkbar-fill" style="left:50%;width:${pct}%;background:#4ade80"></div>`
+      : `<div class="lkbar-fill" style="right:50%;width:${pct}%;background:#f87171"></div>`;
+    return`<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td style="font-weight:600">${nameOf(r.rid)}</td><td><div class="cell-main">${r.actualW}-${r.actualL}${r.actualT?'-'+r.actualT:''}</div><div class="cell-sub">earned ${r.expW.toFixed(1)}-${expL.toFixed(1)}</div></td><td><div class="cell-main ${luckCls(lk)}">${sign}${lk.toFixed(1)} <span class="lk-badge ${b.c}">${b.t}</span></div><div class="lkbar"><div class="lkbar-mid"></div>${fill}</div></td></tr>`;
   }).join('');
-  const callout=(luckiest&&unluckiest&&luckiest.rid!==unluckiest.rid&&(luckiest.luck>=0.75||unluckiest.luck<=-0.75))
-    ? `<div class="luck-callouts">
-         ${luckiest.luck>=0.75?`<div class="luck-card"><div class="luck-card-label">Luckiest</div><div class="luck-card-name">${nameOf(luckiest.rid)}</div><div class="luck-card-sub">${luckiest.actualW} wins on ${luckiest.expW.toFixed(1)} expected · <span class="luck-hot">+${luckiest.luck.toFixed(1)}</span></div></div>`:''}
-         ${unluckiest.luck<=-0.75?`<div class="luck-card"><div class="luck-card-label">Unluckiest</div><div class="luck-card-name">${nameOf(unluckiest.rid)}</div><div class="luck-card-sub">${unluckiest.actualW} wins on ${unluckiest.expW.toFixed(1)} expected · <span class="luck-cold">${unluckiest.luck.toFixed(1)}</span></div></div>`:''}
-       </div>`
-    : '';
-  wrap.innerHTML=`${callout}<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>⚖️</span><div>Every week, each team is scored against the whole league instead of one opponent. The all-play table is the standings without schedule luck. <strong>Luck</strong> is actual wins minus expected wins: positive means the schedule has been kind.</div></div><div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st"><thead><tr><th>#</th><th>Manager</th><th>Record</th><th>All-Play</th><th>AP%</th><th>Exp W</th><th>Luck</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  wrap.innerHTML=`${callout}<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>\u2696\ufe0f</span><div>Each week every team is scored against the whole league, not just its opponent. <strong>Earned</strong> is the record that scoring deserved. <strong>Luck</strong> is the gap: green means the schedule has been kind, red means it hasn't.</div></div><div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st st-keep"><thead><tr><th>#</th><th>Manager</th><th>Record</th><th>Luck</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 // ══════════ Playoff brackets ══════════
@@ -1641,7 +1671,7 @@ function renderDraft(){
     ${steals.length?`<div style="font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ts);margin-bottom:9px">Best Value</div><div class="dgrid" style="margin-bottom:18px">${steals.map(p=>card(p)).join('')}</div>`:''}
     ${busts.length?`<div style="font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ts);margin-bottom:9px">Reaches</div><div class="dgrid" style="margin-bottom:18px">${busts.map(p=>card(p)).join('')}</div>`:''}
     <div style="font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ts);margin-bottom:9px">Draft Grades</div>
-    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="dt"><thead><tr><th>#</th><th>Manager</th><th>Picks</th><th>Value</th><th>vs Slot</th></tr></thead><tbody>${teamRows}</tbody></table></div>`;
+    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="dt st-keep"><thead><tr><th>#</th><th>Manager</th><th>Picks</th><th>Value</th><th>vs Slot</th></tr></thead><tbody>${teamRows}</tbody></table></div>`;
 }
 
 function renderHistory(){renderChampionsRow();updateHistCopy();renderBracketSeasons();renderDraftSeasons();buildCheckboxes();renderHistChart();renderHistTable();renderHistGrid();}

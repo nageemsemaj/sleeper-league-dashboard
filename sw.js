@@ -2,7 +2,7 @@
 // Strategy: cache the app SHELL only (html/manifest/icons/Chart.js).
 // Sleeper + FantasyCalc API calls are NEVER cached here, league data must stay fresh.
 // Bump CACHE_VERSION on every deploy so clients pick up the new shell.
-const CACHE_VERSION = 'ledger-shell-v20';
+const CACHE_VERSION = 'ledger-shell-v21';
 const SHELL = [
   './',
   './index.html',
@@ -41,9 +41,13 @@ self.addEventListener('fetch', event => {
   }
 
   // Navigation requests: network first (so deploys land), fall back to cached shell offline.
+  // cache:'no-cache' forces a revalidation with the server. Without it, fetch() consults
+  // the browser's HTTP cache first, and GitHub Pages serves index.html with max-age=600,
+  // so "network first" quietly served a page up to ten minutes stale after every deploy.
+  // This still returns 304 when nothing changed, so it costs almost nothing.
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then(res => {
           const copy = res.clone();
           caches.open(CACHE_VERSION).then(c => c.put('./index.html', copy)).catch(() => {});

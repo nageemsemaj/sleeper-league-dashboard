@@ -683,6 +683,7 @@ let leagueType='redraft';
 let leagueStatus='inseason';
 let draftSlotsBySeason={};
 let tradedPicks=[];
+let careerStreaksReady=false;
 
 function detectLeagueType(league){const s=league?.settings||{};if(s.type===3||s.last_chopped_leg!=null)return'chopped';if(s.type===2)return'dynasty';if(s.type===1)return'keeper';return'redraft';}
 function getLeagueStatus(league){const st=league?.status||'';if(st==='pre_draft')return'predraft';if(st==='drafting')return'drafting';if(st==='complete')return'complete';return'inseason';}
@@ -1010,6 +1011,30 @@ async function loadHistory(){
   // the Trade Analyzer opened, so History alone had no draft data (and Chopped leagues,
   // where trading is off, never loaded it at all). Cached, so this is free on repeat.
   try{document.getElementById('hist-lbl').textContent='Loading drafts...';await loadDraftSlots(H.chain);}catch(e){}
+  // Cross-season game log. Completed seasons are immutable so their matchups cache
+  // permanently; the live season is read from memory.
+  try{
+    document.getElementById('hist-lbl').textContent='Building career records...';
+    const sd=[];
+    for(const sn of H.seasons){
+      const rosterToUser={};
+      (sn.standings||[]).forEach(st=>{if(st.rosterId!=null&&st.userId)rosterToUser[st.rosterId]=st.userId;});
+      if(sn.year===CUR_YEAR){
+        const weeks={};
+        Object.keys(S.matchups||{}).forEach(w=>{
+          const wm=(S.matchups[w]||[]).filter(m=>m&&m.roster_id!=null&&m.matchup_id!=null).map(m=>({r:m.roster_id,m:m.matchup_id,p:m.points||0}));
+          if(wm.length)weeks[w]=wm;
+        });
+        // cap at decided games so a live week never enters the log
+        const maxWeek=Math.max(0,...S.rosters.map(decidedGames));
+        sd.push({year:sn.year,weeks,rosterToUser,maxWeek:maxWeek||undefined});
+      }else{
+        const chainEntry=(H.chain||[]).find(c=>c.year===sn.year);
+        if(chainEntry){const weeks=await loadSeasonMatchups(chainEntry.leagueId,true);sd.push({year:sn.year,weeks,rosterToUser});}
+      }
+    }
+    gameLog=buildGameLog(sd);careerStreaksReady=true;
+  }catch(e){careerStreaksReady=false;}
   histLoaded=true;hide('hist-loading');renderHistory();show('hist-content');buildSecNav();
 }
 
@@ -1070,6 +1095,81 @@ function initCollapse(){
   });
 }
 
+// ══════════ Career streaks across seasons ══════════
+// A streak that stops at the season boundary undersells the story. This builds one
+// chronological game log per MANAGER (owner_id, so it follows the person across roster
+// slots and seasons) and walks it backwards.
+const HIST_MATCH_KEY='sl_hist_matchups_v2';
+let gameLog={};
+
+// Completed seasons never change, so their matchups cache permanently. The live season
+// is never cached here; it already sits in S.matchups.
+async function loadSeasonMatchups(leagueId,complete){
+  let cache={};
+  try{cache=JSON.parse(localStorage.getItem(HIST_MATCH_KEY)||'{}');}catch(e){}
+  if(complete&&cache[leagueId])return cache[leagueId];
+  const weeks=Array.from({length:18},(_,i)=>i+1);
+  const res=await Promise.all(weeks.map(w=>api('/league/'+leagueId+'/matchups/'+w).catch(()=>[])));
+  const out={};
+  weeks.forEach((w,i)=>{
+    const wm=Array.isArray(res[i])?res[i]:[];
+    const trimmed=wm.filter(m=>m&&m.roster_id!=null&&m.matchup_id!=null).map(m=>({r:m.roster_id,m:m.matchup_id,p:m.points||0}));
+    if(trimmed.length)out[w]=trimmed;
+  });
+  if(complete){cache[leagueId]=out;try{localStorage.setItem(HIST_MATCH_KEY,JSON.stringify(cache));}catch(e){}}
+  return out;
+}
+// How many of a roster's games are actually final. Sleeper only moves wins/losses once a
+// week settles, so this is what keeps an in-progress week out of the streak.
+function decidedGames(roster){
+  const st=roster?.settings||{};
+  return (st.wins||0)+(st.losses||0)+(st.ties||0);
+}
+function addGames(log,year,weeks,rosterToUser,maxWeek){
+  Object.keys(weeks).map(Number).sort((a,b)=>a-b).forEach(w=>{
+    if(maxWeek&&w>maxWeek)return;
+    const wm=weeks[w];
+    wm.forEach(me=>{
+      const opp=wm.find(o=>o.m===me.m&&o.r!==me.r);
+      if(!opp)return;                       // bye or unpaired
+      if((me.p||0)<=0&&(opp.p||0)<=0)return; // week not played
+      const uid=rosterToUser[me.r];
+      if(!uid)return;
+      (log[uid]=log[uid]||[]).push({
+        year,week:w,pts:me.p,oppPts:opp.p,
+        oppUser:rosterToUser[opp.r]||null,
+        win:me.p>opp.p,tie:me.p===opp.p
+      });
+    });
+  });
+}
+function buildGameLog(seasonData){
+  const log={};
+  seasonData.forEach(sd=>addGames(log,sd.year,sd.weeks,sd.rosterToUser,sd.maxWeek));
+  Object.values(log).forEach(a=>a.sort((x,y)=>x.year-y.year||x.week-y.week));
+  return log;
+}
+// Current streak, walking backwards from the most recent decided game.
+function careerStreak(uid){
+  const games=gameLog[uid];
+  if(!games||!games.length)return null;
+  const last=games[games.length-1];
+  if(last.tie)return null;
+  const type=last.win;
+  let n=0,start=last;
+  for(let i=games.length-1;i>=0;i--){
+    const g=games[i];
+    if(g.tie||g.win!==type)break;
+    n++;start=g;
+  }
+  // who ended the previous run, which is the fun part of a long win streak
+  const priorIdx=games.length-1-n;
+  const prior=priorIdx>=0?games[priorIdx]:null;
+  return{type:type?'W':'L',n,sinceYear:start.year,sinceWeek:start.week,
+    spansSeasons:start.year!==last.year,
+    lastOther:prior?{year:prior.year,week:prior.week,oppUser:prior.oppUser}:null};
+}
+
 // ══════════ League Pulse ══════════
 // The app computes a lot and says nothing: eight tables the reader has to interpret.
 // These rules read the numbers already derived elsewhere and write the headline.
@@ -1123,6 +1223,18 @@ function buildInsights(){
     }catch(e){}
     try{
       S.rosters.forEach(r=>{
+        // Prefer the career streak: it runs across seasons, so an undefeated run that
+        // started last year reads as the 20-game streak it actually is.
+        const cs=careerStreaksReady?careerStreak(r.owner_id):null;
+        if(cs&&cs.n>=3){
+          const won=cs.type==='W';
+          const since=cs.spansSeasons?` going back to Week ${cs.sinceWeek} of ${cs.sinceYear}`:'';
+          const whoLast=cs.lastOther&&cs.lastOther.oppUser&&currentNames[cs.lastOther.oppUser]
+            ? ` The last manager to ${won?'beat':'lose to'} them was ${currentNames[cs.lastOther.oppUser]}, Week ${cs.lastOther.week} of ${cs.lastOther.year}.`:'';
+          pushIns(out,cs.n*14+(cs.spansSeasons?20:0),won?'good':'bad',won?'🔥':'🧊',
+            `${insTeam(r.roster_id)} has ${won?'won':'lost'} ${cs.n} straight${since}.${whoLast}`);
+          return;
+        }
         const st=getStreak(r);
         const n=parseInt(String(st).slice(1))||0;
         if(n>=3)pushIns(out,n*14,st.startsWith('W')?'good':'bad',st.startsWith('W')?'🔥':'🧊',
@@ -1872,7 +1984,9 @@ function phaseLabel(){const t=S.seasonType||'regular';if(t==='pre')return'Presea
 function phaseSubLabel(){const t=S.seasonType||'regular';return(t==='pre'||t==='off')?'NFL Status':'Current Week';}
 function renderSnap(){const l=S.league,rp=l.roster_positions||[];const isSF=rp.includes('SF')||rp.filter(p=>p==='QB').length>1;const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const te=detectTEPremium(l);const teStr=te==='plusplus'?' · TE++':te==='plus'?' · TE+':'';const fmt=`${isSF?'SF':'1QB'} · ${scoring}${teStr}`;const stats=[{l:'Teams',v:l.total_rosters},{l:phaseSubLabel(),v:phaseLabel()},{l:'Format',v:fmt}];if(leagueType==='chopped'){const alive=S.rosters.filter(r=>!isEliminated(r)).length;stats.push({l:'Still Alive',v:alive+' / '+l.total_rosters});stats.push({l:'Chopped',v:(l.total_rosters-alive)});}else{stats.push({l:'Playoff Spots',v:l.settings?.playoff_teams||'?'});stats.push({l:'Season',v:l.season});}document.getElementById('snap').innerHTML=stats.map(s=>`<div class="sc"><div class="sv" style="font-size:${s.l==='Format'?'.88rem':'1.5rem'}">${s.v}</div><div class="sl">${s.l}</div></div>`).join('');}
 function renderStandingsSection(){const titleEl=document.getElementById('standings-title');const ageTitle=document.getElementById('age-title');const healthLabel=(leagueType==='dynasty'||leagueType==='keeper')?'Roster Age & Dynasty Health':'Roster Age';if(leagueType==='chopped'){titleEl.textContent='Survival Standings';ageTitle.textContent='Roster Age';renderChoppedStandings();renderEliminated();document.getElementById('elim-sec').classList.remove('hidden');}else{titleEl.textContent='Standings & Playoff Picture';ageTitle.textContent=healthLabel;renderH2HStandings();document.getElementById('elim-sec').classList.add('hidden');}}
-function getStreak(r){let n=0,t=null;for(let w=S.week;w>=1;w--){const wm=S.matchups[w];if(!wm)continue;const me=wm.find(m=>m.roster_id===r.roster_id);if(!me)continue;const op=wm.find(m=>m.matchup_id===me.matchup_id&&m.roster_id!==r.roster_id);if(!op)continue;const w2=me.points>op.points;if(t===null)t=w2;if(w2!==t)break;n++;}return n===0?'-':`${t?'W':'L'}${n}`;}
+function getStreak(r){let n=0,t=null;// Start from the last DECIDED week. S.week is the live one, and a team that is ahead
+// mid-game would otherwise be credited with a win that hasn't happened.
+const decided=decidedGames(r);const from=decided>0?Math.min(S.week,decided):S.week-1;for(let w=from;w>=1;w--){const wm=S.matchups[w];if(!wm)continue;const me=wm.find(m=>m.roster_id===r.roster_id);if(!me)continue;const op=wm.find(m=>m.matchup_id===me.matchup_id&&m.roster_id!==r.roster_id);if(!op)continue;const w2=me.points>op.points;if(t===null)t=w2;if(w2!==t)break;n++;}return n===0?'-':`${t?'W':'L'}${n}`;}
 // Divisions were in the data (league.settings.divisions + roster.settings.division)
 // and never shown, so divisional leagues saw a flat table that didn't match their race.
 // Rank stays OVERALL — grouping is visual only, so no seeding is implied.
@@ -2089,7 +2203,7 @@ function onScroll(){
 window.addEventListener('scroll',onScroll,{passive:true});
 window.addEventListener('resize',()=>{clearTimeout(_resizeTimer);_resizeTimer=setTimeout(buildSecNav,180);},{passive:true});
 
-function resetToEntry(){const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent='';lth.className='league-type-hdr';}if(ageChart){ageChart.destroy();ageChart=null;}if(txChart){txChart.destroy();txChart=null;}if(histChart){histChart.destroy();histChart=null;}hide('dash');hide('picker');hideLoad();hide('hdr-right');clearErr();show('entry');renderSaved();maybeShowInstallHint();document.getElementById('secnav')?.classList.add('hidden');document.getElementById('to-top')?.classList.remove('show');histLoaded=false;H={};currentNames={};allHistTrades=[];evalAssetsA=[];evalAssetsB=[];draftSlotsBySeason={};tradedPicks=[];sfFormat='sf';tePremium='off';leagueType='redraft';leagueStatus='inseason';S={...S,leagueId:null,league:null,rosters:[],users:[],matchups:{},transactions:[],nflState:null,week:1};}
+function resetToEntry(){const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent='';lth.className='league-type-hdr';}if(ageChart){ageChart.destroy();ageChart=null;}if(txChart){txChart.destroy();txChart=null;}if(histChart){histChart.destroy();histChart=null;}hide('dash');hide('picker');hideLoad();hide('hdr-right');clearErr();show('entry');renderSaved();maybeShowInstallHint();document.getElementById('secnav')?.classList.add('hidden');document.getElementById('to-top')?.classList.remove('show');histLoaded=false;H={};currentNames={};allHistTrades=[];evalAssetsA=[];evalAssetsB=[];draftSlotsBySeason={};tradedPicks=[];gameLog={};careerStreaksReady=false;sfFormat='sf';tePremium='off';leagueType='redraft';leagueStatus='inseason';S={...S,leagueId:null,league:null,rosters:[],users:[],matchups:{},transactions:[],nflState:null,week:1};}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModD();if(e.key==='Enter'&&!document.getElementById('entry').classList.contains('hidden')){const u=document.getElementById('ui').value.trim(),l=document.getElementById('li').value.trim();if(u)handleUser();else if(l)handleLeague();}});
 boot();
 </script>

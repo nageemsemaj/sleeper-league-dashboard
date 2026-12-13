@@ -1,0 +1,152 @@
+// Mocked Sleeper + FantasyCalc responses for the smoke test.
+// Shapes mirror the real API payloads this app depends on.
+export const LEAGUE_ID = '1000000000000000001';
+export const PREV_LEAGUE_ID = '1000000000000000000';
+const TEAMS = 12;
+const WEEKS_PLAYED = 3;
+
+const POS = ['QB', 'RB', 'RB', 'WR', 'WR', 'TE', 'RB', 'WR', 'QB', 'TE'];
+export const players = {};
+for (let i = 1; i <= TEAMS * POS.length; i++) {
+  players['p' + i] = {
+    full_name: 'Player ' + i,
+    position: POS[(i - 1) % POS.length],
+    age: 22 + ((i * 7) % 12),
+    active: true
+  };
+}
+
+export const users = Array.from({ length: TEAMS }, (_, i) => ({
+  user_id: 'u' + (i + 1),
+  display_name: 'manager' + (i + 1),
+  avatar: null,
+  metadata: i % 3 === 0 ? { team_name: 'Team Name ' + (i + 1) } : {}
+}));
+
+// deterministic per-week scores so assertions are stable
+const score = (roster, week) => 80 + ((roster * 13 + week * 29) % 55);
+
+export const rosters = Array.from({ length: TEAMS }, (_, i) => {
+  const rid = i + 1;
+  const mine = Array.from({ length: POS.length }, (_, k) => 'p' + (i * POS.length + k + 1));
+  let w = 0, l = 0;
+  for (let wk = 1; wk <= WEEKS_PLAYED; wk++) {
+    const opp = rid % 2 === 1 ? rid + 1 : rid - 1;
+    if (score(rid, wk) > score(opp, wk)) w++; else l++;
+  }
+  return {
+    roster_id: rid,
+    owner_id: 'u' + rid,
+    players: mine,
+    starters: mine.slice(0, 6),
+    taxi: rid === 1 ? [mine[9]] : null,
+    reserve: null,
+    metadata: rid === 1 ? { ['p_nick_' + mine[0]]: 'The Franchise' } : null,
+    settings: {
+      wins: w, losses: l, ties: 0,
+      fpts: 300 + rid, fpts_decimal: 0,
+      fpts_against: 290 + rid, fpts_against_decimal: 0,
+      division: rid <= TEAMS / 2 ? 1 : 2
+    }
+  };
+});
+
+export function matchups(week) {
+  if (week > WEEKS_PLAYED) return [];
+  return rosters.map(r => {
+    const pts = score(r.roster_id, week);
+    const pp = {};
+    r.players.forEach((p, idx) => { pp[p] = Math.max(0, pts / 6 - idx * 1.5); });
+    return {
+      roster_id: r.roster_id,
+      matchup_id: Math.ceil(r.roster_id / 2),
+      points: pts,
+      starters: r.starters,
+      players: r.players,
+      starters_points: r.starters.map(p => pp[p]),
+      players_points: pp
+    };
+  });
+}
+
+export const league = {
+  league_id: LEAGUE_ID,
+  name: 'Smoke Test Dynasty',
+  season: String(new Date().getFullYear()),
+  status: 'in_season',
+  total_rosters: TEAMS,
+  previous_league_id: PREV_LEAGUE_ID,
+  roster_positions: ['QB', 'RB', 'RB', 'WR', 'WR', 'TE', 'FLEX', 'SUPER_FLEX', 'BN', 'BN'],
+  scoring_settings: { rec: 0.5 },
+  metadata: { division_1: 'East', division_2: 'West' },
+  settings: {
+    type: 2, divisions: 2, playoff_teams: 6, draft_rounds: 4,
+    waiver_budget: 100, disable_trades: 0, playoff_week_start: 15
+  }
+};
+
+export const prevLeague = {
+  ...league,
+  league_id: PREV_LEAGUE_ID,
+  season: String(new Date().getFullYear() - 1),
+  status: 'complete',
+  previous_league_id: null,
+  metadata: { latest_league_winner_roster_id: '1' }
+};
+
+export function transactions(week) {
+  if (week === 1) {
+    return [
+      { type: 'trade', status: 'complete', created: Date.now() - 9e6, leg: 1,
+        roster_ids: [1, 2], adds: { p1: 2, p11: 1 }, drops: { p1: 1, p11: 2 },
+        draft_picks: [{ season: String(new Date().getFullYear() + 1), round: 1, roster_id: 2, owner_id: 1, previous_owner_id: 2 }],
+        waiver_budget: [] },
+      { type: 'waiver', status: 'complete', created: Date.now() - 8e6, leg: 1,
+        roster_ids: [3], adds: { p30: 3 }, drops: null, draft_picks: [],
+        settings: { waiver_bid: 25 } }
+    ];
+  }
+  return [];
+}
+
+export const tradedPicks = [
+  { season: String(new Date().getFullYear() + 1), round: 1, roster_id: 2, previous_owner_id: 2, owner_id: 1 }
+];
+
+export const drafts = [{
+  draft_id: 'd1', season: String(new Date().getFullYear()), status: 'complete',
+  type: 'linear', settings: { teams: TEAMS, rounds: 4, player_type: 1 }
+}];
+
+export const draft = {
+  draft_id: 'd1', season: String(new Date().getFullYear()), status: 'complete',
+  type: 'linear', settings: { teams: TEAMS, rounds: 4, player_type: 1 },
+  slot_to_roster_id: Object.fromEntries(Array.from({ length: TEAMS }, (_, i) => [String(i + 1), i + 1]))
+};
+
+export const draftPicks = Array.from({ length: TEAMS * 4 }, (_, i) => ({
+  pick_no: i + 1,
+  round: Math.floor(i / TEAMS) + 1,
+  draft_slot: (i % TEAMS) + 1,
+  roster_id: (i % TEAMS) + 1,
+  player_id: 'p' + (i + 1)
+}));
+
+export const winnersBracket = [
+  { r: 1, m: 1, t1: 1, t2: 4, w: 1, l: 4 },
+  { r: 1, m: 2, t1: 2, t2: 3, w: 2, l: 3 },
+  { r: 2, m: 3, t1: 1, t2: 2, w: 1, l: 2, p: 1 }
+];
+
+export const fantasyCalc = Object.keys(players).map((pid, i) => ({
+  player: { sleeperId: pid, name: players[pid].full_name, position: players[pid].position },
+  value: 9000 - i * 60
+}));
+
+export const nflState = {
+  week: WEEKS_PLAYED + 1,     // a LIVE week beyond what's been played
+  season_type: 'regular',
+  season: String(new Date().getFullYear())
+};
+
+export const EXPECT = { TEAMS, WEEKS_PLAYED };

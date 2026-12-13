@@ -322,6 +322,42 @@ table.ht tr:hover td{background:var(--card-h)}
 .te-btn:hover{border-color:var(--acc);color:var(--acc)}
 .te-btn.active{background:var(--acc-g);border-color:var(--acc);color:var(--acc)}
 .champs-row{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:8px}
+.season-picker{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--brd)}
+.season-picker::-webkit-scrollbar{display:none}
+.season-btn{background:var(--bg);border:1px solid var(--brd);border-radius:99px;color:var(--ts);cursor:pointer;font-size:.78rem;font-weight:700;padding:5px 13px;white-space:nowrap;flex-shrink:0;transition:all .15s}
+.season-btn:hover{border-color:var(--acc);color:var(--acc)}
+.season-btn.active{background:var(--acc-g);border-color:var(--acc);color:var(--acc)}
+.bracket-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:6px}
+.bracket-rounds{display:flex;gap:14px;min-width:min-content;align-items:stretch}
+.bracket-round{display:flex;flex-direction:column;justify-content:space-around;gap:10px;min-width:170px;flex:1}
+.bracket-round-label{font-size:.66rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--tm);text-align:center;margin-bottom:2px}
+.bmatch{background:var(--bg);border:1px solid var(--brd);border-radius:var(--rad);overflow:hidden}
+.bteam{display:flex;align-items:center;gap:7px;padding:7px 10px;font-size:.8rem;border-bottom:1px solid var(--brd)}
+.bteam:last-child{border-bottom:none}
+.bteam.bwin{background:rgba(34,197,94,.08);font-weight:700}
+.bteam.bwin .bname{color:var(--tp)}
+.bteam.blose .bname{color:var(--tm)}
+.bname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bseed{font-size:.64rem;color:var(--tm);width:16px;flex-shrink:0;text-align:center}
+.btrophy{font-size:.78rem;flex-shrink:0}
+.bracket-tag{font-size:.62rem;font-weight:700;padding:1px 6px;border-radius:99px;background:rgba(234,179,8,.15);color:var(--ylw);margin-left:6px}
+.draft-sub{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:9px}
+.dcard{background:var(--bg);border:1px solid var(--brd);border-radius:var(--rad);padding:11px 13px}
+.dcard-hd{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.dcard-pick{font-size:.68rem;font-weight:700;color:var(--tm);background:var(--card);border:1px solid var(--brd);border-radius:5px;padding:2px 6px;flex-shrink:0}
+.dcard-name{font-weight:600;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dcard-meta{display:flex;justify-content:space-between;font-size:.74rem;color:var(--tm);gap:8px}
+.dcard-team{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.delta-up{color:#4ade80;font-weight:700}
+.delta-dn{color:#f87171;font-weight:700}
+.delta-even{color:var(--ts)}
+table.dt{width:100%;border-collapse:collapse;font-size:.83rem}
+table.dt th{text-align:left;padding:6px 10px;color:var(--tm);font-weight:600;border-bottom:1px solid var(--brd);font-size:.68rem;text-transform:uppercase;letter-spacing:.05em}
+table.dt td{padding:7px 10px;border-bottom:1px solid var(--brd)}
+table.dt tr:last-child td{border-bottom:none}
+table.dt tr:hover td{background:var(--card-h)}
+.empty-note{color:var(--tm);font-size:.85rem;padding:16px 0}
 .champ-card{background:var(--card);border:1px solid rgba(234,179,8,.35);border-radius:var(--rad);padding:12px 16px;display:flex;align-items:center;gap:10px;min-width:180px}
 .champ-trophy{font-size:1.4rem;flex-shrink:0}
 .champ-info .champ-year{font-size:.7rem;font-weight:700;color:var(--ylw);text-transform:uppercase;letter-spacing:.05em}
@@ -477,6 +513,12 @@ header h1{font-size:1.05rem}
     <div id="hist-loading" class="hidden"><div class="spin"></div><p class="spinlabel" id="hist-lbl">Loading historical seasons...</p></div>
     <div id="hist-content" class="hidden">
       <div class="sec" id="sec-champs" data-sec="Champions"><h2 class="stitle">Champions</h2><div class="champs-row" id="champs-row"></div><p style="font-size:.75rem;color:var(--tm)" id="champs-note"></p></div>
+      <div class="sec" id="sec-brackets" data-sec="Brackets"><h2 class="stitle">Playoff Brackets</h2>
+        <div class="card"><div class="season-picker" id="bracket-seasons"></div><div id="bracket-body"></div></div>
+      </div>
+      <div class="sec" id="sec-draft" data-sec="Draft"><h2 class="stitle">Draft Recap</h2>
+        <div class="card"><div class="season-picker" id="draft-seasons"></div><div id="draft-body"></div></div>
+      </div>
       <div class="sec" id="sec-traj" data-sec="Trajectory"><h2 class="stitle" id="traj-title">Standings Trajectory</h2>
         <div class="card">
           <p style="font-size:.8rem;color:var(--ts);margin-bottom:8px" id="traj-sub">Finish each year. Lower is better. 🏆 marks that season's champion.</p>
@@ -549,7 +591,7 @@ const FC_CACHE_KEY='sl_fc_values_v2';
 function fcIsDynasty(){return leagueType==='dynasty'||leagueType==='keeper';}
 function fcUrl(){return `https://api.fantasycalc.com/values/current?isDynasty=${fcIsDynasty()}&numQbs=2&numTeams=12&ppr=0.5`;}
 function fcCacheKey(){return FC_CACHE_KEY+'_'+(fcIsDynasty()?'dyn':'red');}
-const DRAFT_CACHE_KEY='sl_draft_slots_v2';
+const DRAFT_CACHE_KEY='sl_draft_slots_v3';
 
 let tePremium='off',sfFormat='sf';
 const TE_MULT={off:1.0,plus:1.2,plusplus:1.4};
@@ -586,7 +628,20 @@ function getPlayerValue(nameOrId){if(!nameOrId)return 0;if(valuesBySleeperId[nam
 function nameMatchesQuery(name,q){const parts=name.toLowerCase().split(/[\s'.]+/);return parts.some(p=>p.startsWith(q));}
 function detectTEPremium(league){const ss=league?.scoring_settings||{};const rp=league?.roster_positions||[];const recBase=ss.rec||0;const bonusRecTE=ss.bonus_rec_te||0;const recTE=ss.rec_te||0;const tePremiumPoints=bonusRecTE+(recTE>recBase?recTE-recBase:0);const teStarts=rp.filter(p=>p==='TE').length;if(teStarts>=2||tePremiumPoints>1)return'plusplus';if(tePremiumPoints>0||teStarts>1)return'plus';return'off';}
 function detectFormats(league){const rp=league?.roster_positions||[];const isSF=rp.includes('SF')||rp.filter(p=>p==='QB').length>1;return{sf:isSF?'sf':'1qb',te:detectTEPremium(league)};}
-async function getChampionRosterId(leagueId){try{const b=await api('/league/'+leagueId+'/winners_bracket');if(!b||!b.length)return null;const completed=b.filter(m=>m.w!=null);if(!completed.length)return null;const maxRound=Math.max(...completed.map(m=>m.r||0));const finalRoundGames=completed.filter(m=>m.r===maxRound);const champGame=finalRoundGames.find(m=>m.p===1)||finalRoundGames[finalRoundGames.length-1];return champGame?.w||null;}catch(e){return null;}}
+// Playoff + consolation brackets, fetched once per league and reused. getChampionRosterId
+// already hit winners_bracket; this keeps both brackets instead of discarding them.
+const bracketCache={};
+async function loadBrackets(leagueId){
+  if(bracketCache[leagueId])return bracketCache[leagueId];
+  const [w,l]=await Promise.all([
+    api('/league/'+leagueId+'/winners_bracket').catch(()=>[]),
+    api('/league/'+leagueId+'/losers_bracket').catch(()=>[])
+  ]);
+  const out={winners:Array.isArray(w)?w:[],losers:Array.isArray(l)?l:[]};
+  bracketCache[leagueId]=out;
+  return out;
+}
+async function getChampionRosterId(leagueId){try{const b=(await loadBrackets(leagueId)).winners;if(!b||!b.length)return null;const completed=b.filter(m=>m.w!=null);if(!completed.length)return null;const maxRound=Math.max(...completed.map(m=>m.r||0));const finalRoundGames=completed.filter(m=>m.r===maxRound);const champGame=finalRoundGames.find(m=>m.p===1)||finalRoundGames[finalRoundGames.length-1];return champGame?.w||null;}catch(e){return null;}}
 
 async function loadDraftSlots(chain){
   let cache={};
@@ -603,7 +658,7 @@ async function loadDraftSlots(chain){
       // Pre-draft orders can still be reshuffled, so always re-fetch those fresh.
       // Trust the permanent cache only if the entry has the CURRENT shape (carries byRoundSlot).
       // An older entry without it would silently skip the /picks fetch and lose "became" data.
-      if(d.status==='complete'&&cache[d.draft_id]&&cache[d.draft_id].byRoundSlot){draftSlotsBySeason[s]=cache[d.draft_id];continue;}
+      if(d.status==='complete'&&cache[d.draft_id]&&cache[d.draft_id].byRoundSlot&&cache[d.draft_id].board){draftSlotsBySeason[s]=cache[d.draft_id];continue;}
       let full;
       try{full=await api('/draft/'+d.draft_id);}catch(e){continue;}
       // Resolve whenever the draft ORDER is set — slot_to_roster_id populated — regardless of status.
@@ -618,8 +673,16 @@ async function loadDraftSlots(chain){
         try{
           const madePicks=await api('/draft/'+d.draft_id+'/picks');
           const byRoundSlot={};
-          (madePicks||[]).forEach(mp=>{if(mp.round==null||mp.draft_slot==null||!mp.player_id)return;byRoundSlot[mp.round+'|'+mp.draft_slot]=mp.player_id;});
+          const board=[];
+          (madePicks||[]).forEach(mp=>{
+            if(mp.round==null||mp.draft_slot==null||!mp.player_id)return;
+            byRoundSlot[mp.round+'|'+mp.draft_slot]=mp.player_id;
+            // Keep a trimmed pick list for the draft recap. Only the fields the board
+            // needs, so the permanent cache entry stays small.
+            board.push({no:mp.pick_no,rd:mp.round,slot:mp.draft_slot,pid:mp.player_id,rid:mp.roster_id});
+          });
           if(Object.keys(byRoundSlot).length)entry.byRoundSlot=byRoundSlot;
+          if(board.length){board.sort((a,b)=>(a.no||0)-(b.no||0));entry.board=board;entry.rounds=full.settings?.rounds||0;}
         }catch(e){}
       }
       draftSlotsBySeason[s]=entry;
@@ -743,15 +806,152 @@ async function loadHistory(){
   const ct=S.transactions.filter(t=>t.status==='complete'&&t.type==='trade');ct.forEach(t=>{t._leagueId=S.leagueId;t._year=CUR_YEAR;t._rosters=S.rosters;t._users=S.users;});allHistTrades.push(...ct);
   H.chain=seasons.map(s=>({leagueId:s.leagueId,year:s.year}));
   document.getElementById('hist-lbl').textContent='Determining champions...';
-  const champByYear={};
-  for(const s of seasons){const sType=detectLeagueType(s.league);const sStatus=getLeagueStatus(s.league);if(s.year<CUR_YEAR||sStatus==='complete'){const cid=await resolveChampion(s.league,s.rosters,sType,s.leagueId);if(cid)champByYear[s.year]=cid;}}
-  H.seasons=seasons.map(s=>{const sType=detectLeagueType(s.league);const sStatus=getLeagueStatus(s.league);const inProgress=(s.year===CUR_YEAR&&sStatus!=='complete');const champRosterId=champByYear[s.year]||null;const ps=s.league.settings?.playoff_teams||4;let standings;if(sType==='chopped'){const ranked=[...s.rosters].sort((a,b)=>{const ae=a.settings?.eliminated,be=b.settings?.eliminated;if(ae==null&&be==null)return((b.settings?.fpts||0)+(b.settings?.fpts_decimal||0)/100)-((a.settings?.fpts||0)+(a.settings?.fpts_decimal||0)/100);if(ae==null)return -1;if(be==null)return 1;return be-ae;});standings=ranked.map((r,i)=>({seasonType:'chopped',finishPlace:i+1,isChamp:champRosterId&&r.roster_id===champRosterId,userId:r.owner_id,rosterId:r.roster_id,displayName:currentNames[r.owner_id]||'Unknown',eliminatedWeek:r.settings?.eliminated??null,pf:((r.settings?.fpts||0)+(r.settings?.fpts_decimal||0)/100).toFixed(1),}));}else{const sorted=[...s.rosters].sort((a,b)=>{const dw=(b.settings?.wins||0)-(a.settings?.wins||0);return dw!==0?dw:(b.settings?.fpts||0)-(a.settings?.fpts||0);});standings=sorted.map((r,i)=>({seasonType:'h2h',finishPlace:i+1,seed:i+1,isChamp:champRosterId&&r.roster_id===champRosterId,userId:r.owner_id,rosterId:r.roster_id,displayName:currentNames[r.owner_id]||'Unknown',wins:r.settings?.wins||0,losses:r.settings?.losses||0,pf:((r.settings?.fpts||0)+(r.settings?.fpts_decimal||0)/100).toFixed(1),playoff:i<ps,}));}return{year:s.year,type:sType,inProgress,total:s.rosters.length,playoffSpots:ps,champRosterId,standings};});
+  const champByYear={};const bracketsByYear={};
+  for(const s of seasons){
+    const sType=detectLeagueType(s.league);const sStatus=getLeagueStatus(s.league);
+    // Chopped leagues have no bracket (survival, not playoffs), so don't fetch one.
+    if(sType!=='chopped'){try{bracketsByYear[s.year]=await loadBrackets(s.leagueId);}catch(e){}}
+    if(s.year<CUR_YEAR||sStatus==='complete'){const cid=await resolveChampion(s.league,s.rosters,sType,s.leagueId);if(cid)champByYear[s.year]=cid;}
+  }
+  H.seasons=seasons.map(s=>{const sType=detectLeagueType(s.league);const sStatus=getLeagueStatus(s.league);const inProgress=(s.year===CUR_YEAR&&sStatus!=='complete');const champRosterId=champByYear[s.year]||null;const ps=s.league.settings?.playoff_teams||4;let standings;if(sType==='chopped'){const ranked=[...s.rosters].sort((a,b)=>{const ae=a.settings?.eliminated,be=b.settings?.eliminated;if(ae==null&&be==null)return((b.settings?.fpts||0)+(b.settings?.fpts_decimal||0)/100)-((a.settings?.fpts||0)+(a.settings?.fpts_decimal||0)/100);if(ae==null)return -1;if(be==null)return 1;return be-ae;});standings=ranked.map((r,i)=>({seasonType:'chopped',finishPlace:i+1,isChamp:champRosterId&&r.roster_id===champRosterId,userId:r.owner_id,rosterId:r.roster_id,displayName:currentNames[r.owner_id]||'Unknown',eliminatedWeek:r.settings?.eliminated??null,pf:((r.settings?.fpts||0)+(r.settings?.fpts_decimal||0)/100).toFixed(1),}));}else{const sorted=[...s.rosters].sort((a,b)=>{const dw=(b.settings?.wins||0)-(a.settings?.wins||0);return dw!==0?dw:(b.settings?.fpts||0)-(a.settings?.fpts||0);});standings=sorted.map((r,i)=>({seasonType:'h2h',finishPlace:i+1,seed:i+1,isChamp:champRosterId&&r.roster_id===champRosterId,userId:r.owner_id,rosterId:r.roster_id,displayName:currentNames[r.owner_id]||'Unknown',wins:r.settings?.wins||0,losses:r.settings?.losses||0,pf:((r.settings?.fpts||0)+(r.settings?.fpts_decimal||0)/100).toFixed(1),playoff:i<ps,}));}return{year:s.year,type:sType,inProgress,total:s.rosters.length,playoffSpots:ps,champRosterId,standings,brackets:bracketsByYear[s.year]||null};});
   const userMap={};H.seasons.forEach(s=>{s.standings.forEach(st=>{if(!st.userId)return;if(!userMap[st.userId])userMap[st.userId]={userId:st.userId,name:currentNames[st.userId]||st.displayName,seasons:{}};userMap[st.userId].seasons[s.year]={...st,__total:s.total,__inProgress:s.inProgress,__playoffSpots:s.playoffSpots};});});
   H.userMap=userMap;H.years=H.seasons.map(s=>s.year);const latestCompleted=H.seasons.filter(s=>!s.inProgress).map(s=>s.year).sort((a,b)=>b-a)[0];H.latestCompleted=latestCompleted;H.sortedUsers=Object.values(userMap).sort((a,b)=>{const ap=a.seasons[latestCompleted]?.finishPlace||999,bp=b.seasons[latestCompleted]?.finishPlace||999;return ap-bp;});H.anyChopped=H.seasons.some(s=>s.type==='chopped');
+  // Draft order + completed picks power the Draft Recap. Previously this only ran when
+  // the Trade Analyzer opened, so History alone had no draft data (and Chopped leagues,
+  // where trading is off, never loaded it at all). Cached, so this is free on repeat.
+  try{document.getElementById('hist-lbl').textContent='Loading drafts...';await loadDraftSlots(H.chain);}catch(e){}
   histLoaded=true;hide('hist-loading');renderHistory();show('hist-content');buildSecNav();
 }
 
-function renderHistory(){renderChampionsRow();updateHistCopy();buildCheckboxes();renderHistChart();renderHistTable();renderHistGrid();}
+// ══════════ Playoff brackets ══════════
+let bracketSeason=null,draftSeason=null;
+function seasonNameMap(season){
+  const m={};(season?.standings||[]).forEach(st=>{m[st.rosterId]={name:st.displayName,seed:st.seed||st.finishPlace};});
+  return m;
+}
+function bracketSeasons(){return (H.seasons||[]).filter(s=>s.brackets&&(s.brackets.winners||[]).length);}
+function renderBracketSeasons(){
+  const list=bracketSeasons();const box=document.getElementById('bracket-seasons');const body=document.getElementById('bracket-body');
+  if(!box||!body)return;
+  if(!list.length){box.innerHTML='';body.innerHTML=`<p class="empty-note">No playoff brackets found. Chopped leagues don't have one, and a season shows a bracket only once the playoffs begin.</p>`;return;}
+  if(bracketSeason==null||!list.some(s=>s.year===bracketSeason))bracketSeason=list[list.length-1].year;
+  box.innerHTML=list.map(s=>`<button class="season-btn ${s.year===bracketSeason?'active':''}" onclick="pickBracketSeason(${s.year})">${s.year}</button>`).join('');
+  renderBracket();
+}
+function pickBracketSeason(y){bracketSeason=y;renderBracketSeasons();}
+function roundLabel(r,maxR){
+  const back=maxR-r;
+  if(back===0)return 'Final';
+  if(back===1)return 'Semifinals';
+  if(back===2)return 'Quarterfinals';
+  return 'Round '+r;
+}
+function bracketSideHTML(rid,fromObj,names,winnerRid,champRid,isFinal,games){
+  if(rid==null&&fromObj&&games){
+    // Sleeper sometimes leaves a slot as "winner/loser of M#" even after that game is
+    // decided. Resolve it so a finished bracket reads with real names throughout.
+    const srcId=fromObj.w!=null?fromObj.w:fromObj.l;
+    const src=(games||[]).find(g=>g.m===srcId);
+    if(src)rid=fromObj.w!=null?(src.w??null):(src.l??null);
+  }
+  if(rid==null){
+    const src=fromObj?.w!=null?`Winner of M${fromObj.w}`:fromObj?.l!=null?`Loser of M${fromObj.l}`:'TBD';
+    return `<div class="bteam"><span class="bseed"></span><span class="bname" style="color:var(--tm)">${src}</span></div>`;
+  }
+  const info=names[rid]||{name:'Team '+rid,seed:''};
+  const decided=winnerRid!=null;
+  const won=decided&&winnerRid===rid;
+  const cls=decided?(won?'bwin':'blose'):'';
+  const trophy=(isFinal&&won&&champRid===rid)?'<span class="btrophy">🏆</span>':'';
+  return `<div class="bteam ${cls}"><span class="bseed">${info.seed||''}</span><span class="bname">${info.name}</span>${trophy}</div>`;
+}
+function renderOneBracket(games,names,champRid,title){
+  if(!games.length)return '';
+  const rounds=[...new Set(games.map(g=>g.r||1))].sort((a,b)=>a-b);
+  const maxR=Math.max(...rounds);
+  const cols=rounds.map(r=>{
+    const inRound=games.filter(g=>(g.r||1)===r).sort((a,b)=>(a.m||0)-(b.m||0));
+    const matches=inRound.map(g=>{
+      const isFinal=(r===maxR&&g.p===1);
+      const tag=g.p===1?'<span class="bracket-tag">Title</span>':g.p===3?'<span class="bracket-tag">3rd</span>':g.p===5?'<span class="bracket-tag">5th</span>':'';
+      return `<div class="bmatch">${bracketSideHTML(g.t1,g.t1_from,names,g.w,champRid,isFinal,games)}${bracketSideHTML(g.t2,g.t2_from,names,g.w,champRid,isFinal,games)}</div>${tag?`<div style="text-align:center;margin-top:-4px">${tag}</div>`:''}`;
+    }).join('');
+    return `<div class="bracket-round"><div class="bracket-round-label">${roundLabel(r,maxR)}</div>${matches}</div>`;
+  }).join('');
+  return `<div style="margin-bottom:18px"><div style="font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ts);margin-bottom:9px">${title}</div><div class="bracket-scroll"><div class="bracket-rounds">${cols}</div></div></div>`;
+}
+function renderBracket(){
+  const body=document.getElementById('bracket-body');if(!body)return;
+  const season=(H.seasons||[]).find(s=>s.year===bracketSeason);
+  if(!season||!season.brackets){body.innerHTML=`<p class="empty-note">No bracket for this season.</p>`;return;}
+  const names=seasonNameMap(season);
+  const w=season.brackets.winners||[],l=season.brackets.losers||[];
+  const played=w.filter(g=>g.w!=null).length;
+  const note=played?'':`<p class="empty-note">Playoffs haven't started yet, so matchups show as they're seeded.</p>`;
+  const html=renderOneBracket(w,names,season.champRosterId,'Championship Bracket')+renderOneBracket(l,names,null,'Consolation Bracket');
+  body.innerHTML=note+(html||`<p class="empty-note">No bracket data for this season.</p>`);
+}
+
+// ══════════ Draft recap ══════════
+// Grades are SELF-CALIBRATING: the players taken in this draft are ranked by current
+// value, and each pick is compared against the player who "should" have gone at that
+// slot. No fixed value curve, so it works for rookie and startup drafts alike.
+function draftSeasons(){return Object.keys(draftSlotsBySeason).filter(y=>draftSlotsBySeason[y]?.board?.length).sort();}
+function renderDraftSeasons(){
+  const list=draftSeasons();const box=document.getElementById('draft-seasons');const body=document.getElementById('draft-body');
+  if(!box||!body)return;
+  if(!list.length){box.innerHTML='';body.innerHTML=`<p class="empty-note">No completed drafts found yet. A draft appears here once it finishes.</p>`;return;}
+  if(draftSeason==null||!list.includes(draftSeason))draftSeason=list[list.length-1];
+  box.innerHTML=list.map(y=>`<button class="season-btn ${y===draftSeason?'active':''}" onclick="pickDraftSeason('${y}')">${y}</button>`).join('');
+  renderDraft();
+}
+function pickDraftSeason(y){draftSeason=y;renderDraft();renderDraftSeasons();}
+function draftTeamNames(season){
+  const s=(H.seasons||[]).find(x=>String(x.year)===String(season));
+  if(s)return seasonNameMap(s);
+  const m={};S.rosters.forEach(r=>{m[r.roster_id]={name:dn(r),seed:''};});
+  return m;
+}
+function renderDraft(){
+  const body=document.getElementById('draft-body');if(!body)return;
+  const d=draftSlotsBySeason[draftSeason];
+  if(!d||!d.board||!d.board.length){body.innerHTML=`<p class="empty-note">No draft board for this season.</p>`;return;}
+  const names=draftTeamNames(draftSeason);
+  // value every pick that resolved to a known player
+  const picks=d.board.map(p=>{
+    const pl=S.players[p.pid];
+    return{...p,name:pl?.full_name||p.pid,pos:pl?.position||'',val:getPlayerValueById(p.pid)};
+  }).filter(p=>p.val>0);
+  if(!picks.length){body.innerHTML=`<p class="empty-note">Couldn't value this draft's players. Trade values may still be loading.</p>`;return;}
+  const sortedVals=picks.map(p=>p.val).sort((a,b)=>b-a);
+  const graded=picks.map((p,i)=>{const expected=sortedVals[i]||0;return{...p,expected,delta:p.val-expected};});
+  const steals=[...graded].sort((a,b)=>b.delta-a.delta).filter(p=>p.delta>0).slice(0,6);
+  const busts=[...graded].sort((a,b)=>a.delta-b.delta).filter(p=>p.delta<0).slice(0,6);
+  const byTeam={};
+  graded.forEach(p=>{if(p.rid==null)return;if(!byTeam[p.rid])byTeam[p.rid]={rid:p.rid,n:0,delta:0,val:0};const t=byTeam[p.rid];t.n++;t.delta+=p.delta;t.val+=p.val;});
+  const teams=Object.values(byTeam).sort((a,b)=>b.delta-a.delta);
+  const card=(p,showDelta=true)=>{
+    const cls=p.delta>0?'delta-up':p.delta<0?'delta-dn':'delta-even';
+    const sign=p.delta>0?'+':'';
+    const tm=names[p.rid]?.name||('Team '+p.rid);
+    return`<div class="dcard"><div class="dcard-hd"><span class="dcard-pick">${p.rd}.${String(p.slot).padStart(2,'0')}</span><span class="dcard-name">${p.name}${p.pos?` <span class="pp p${p.pos}">${p.pos}</span>`:''}</span></div><div class="dcard-meta"><span class="dcard-team">${tm}</span>${showDelta?`<span class="${cls}">${sign}${p.delta.toLocaleString()}</span>`:`<span>${p.val.toLocaleString()}</span>`}</div></div>`;
+  };
+  const kind=d.rounds?`${d.rounds} rounds`:'';
+  const meta=[kind,`${picks.length} picks valued`,d.type==='linear'?'Linear':'Snake'].filter(Boolean).join(' · ');
+  const teamRows=teams.map((t,i)=>{
+    const cls=t.delta>0?'delta-up':t.delta<0?'delta-dn':'delta-even';
+    const sign=t.delta>0?'+':'';
+    return`<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td style="font-weight:600">${names[t.rid]?.name||('Team '+t.rid)}</td><td>${t.n}</td><td>${t.val.toLocaleString()}</td><td class="${cls}">${sign}${t.delta.toLocaleString()}</td></tr>`;
+  }).join('');
+  body.innerHTML=`
+    <p style="font-size:.78rem;color:var(--tm);margin-bottom:14px">${meta} · Each pick is graded against the player who should have gone at that slot, ranked by today's trade value.</p>
+    ${steals.length?`<div style="font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ts);margin-bottom:9px">Best Value</div><div class="dgrid" style="margin-bottom:18px">${steals.map(p=>card(p)).join('')}</div>`:''}
+    ${busts.length?`<div style="font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ts);margin-bottom:9px">Reaches</div><div class="dgrid" style="margin-bottom:18px">${busts.map(p=>card(p)).join('')}</div>`:''}
+    <div style="font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ts);margin-bottom:9px">Draft Grades</div>
+    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="dt"><thead><tr><th>#</th><th>Manager</th><th>Picks</th><th>Value</th><th>vs Slot</th></tr></thead><tbody>${teamRows}</tbody></table></div>`;
+}
+
+function renderHistory(){renderChampionsRow();updateHistCopy();renderBracketSeasons();renderDraftSeasons();buildCheckboxes();renderHistChart();renderHistTable();renderHistGrid();}
 function updateHistCopy(){const note=document.getElementById('champs-note');if(H.anyChopped){note.textContent='Champion is the last team standing (survived every chop). Chopped seasons are ranked by elimination order.';document.getElementById('traj-title').textContent='Survival Trajectory';document.getElementById('traj-sub').textContent='Finish each year (survivor = 1). Lower is better. 🏆 marks that season\'s champion.';}else{note.textContent='Champion determined from the playoff bracket. Other placements show regular season finish.';document.getElementById('traj-title').textContent='Regular Season Standings Trajectory';document.getElementById('traj-sub').textContent='Regular season finish each year. Lower is better. 🏆 marks that season\'s champion.';}}
 function champRecordLine(st){if(st.seasonType==='chopped')return`Last team standing · ${st.pf} pts`;return`${st.wins}–${st.losses} · ${ordinal(st.seed)} seed`;}
 function renderChampionsRow(){const withChamp=[...H.seasons].filter(s=>s.champRosterId&&!s.inProgress).reverse();const active=[...H.seasons].filter(s=>s.inProgress);let html='';if(withChamp.length){html+=withChamp.map(s=>{const champSt=s.standings.find(st=>st.isChamp);if(!champSt)return'';return`<div class="champ-card"><div class="champ-trophy">🏆</div><div class="champ-info"><div class="champ-year">${s.year} Champion</div><div class="champ-name">${champSt.displayName}</div><div class="champ-record">${champRecordLine(champSt)}</div></div></div>`;}).join('');}if(active.length){html+=active.map(s=>`<div class="champ-card" style="border-color:var(--brd)"><div class="champ-trophy">⏳</div><div class="champ-info"><div class="champ-year" style="color:var(--acc)">${s.year} Season</div><div class="champ-name">In progress</div><div class="champ-record">${getLeagueStatus(S.league)==='predraft'&&s.year===CUR_YEAR?'Pre-draft':'Underway'}</div></div></div>`).join('');}if(!html)html=`<p style="font-size:.83rem;color:var(--tm)">No completed seasons found yet.</p>`;document.getElementById('champs-row').innerHTML=html;}

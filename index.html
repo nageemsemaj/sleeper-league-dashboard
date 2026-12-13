@@ -322,6 +322,14 @@ table.ht tr:hover td{background:var(--card-h)}
 .te-btn:hover{border-color:var(--acc);color:var(--acc)}
 .te-btn.active{background:var(--acc-g);border-color:var(--acc);color:var(--acc)}
 .champs-row{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:8px}
+.pulse-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:10px}
+.pulse-card{display:flex;gap:11px;align-items:flex-start;background:var(--card);border:1px solid var(--brd);border-radius:var(--radl);padding:14px 16px;border-left-width:3px}
+.pulse-good{border-left-color:var(--grn)}
+.pulse-bad{border-left-color:var(--red)}
+.pulse-neutral{border-left-color:var(--acc)}
+.pulse-icon{font-size:1.15rem;flex-shrink:0;line-height:1.3}
+.pulse-text{font-size:.86rem;line-height:1.5;color:var(--ts)}
+.pulse-text strong{color:var(--tp);font-weight:700}
 .mgr-cell{display:flex;align-items:center;gap:8px;min-width:0}
 .mgr-cell-body{min-width:0}
 .mgr-cell-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -497,6 +505,7 @@ header h1{font-size:1.05rem}
     <div class="league-format-row" id="league-format-row"></div>
     <div id="predraft-wrap"></div>
     <div id="season-content">
+      <div class="sec hidden" id="sec-pulse" data-sec="Pulse"><h2 class="stitle">League Pulse</h2><div id="pulse-wrap"></div></div>
       <div class="sec" id="sec-snap" data-sec="Snapshot"><h2 class="stitle">League Snapshot</h2><div class="cgrid" id="snap"></div></div>
       <div class="sec" id="sec-standings" data-sec="Standings"><h2 class="stitle" id="standings-title">Standings &amp; Playoff Picture</h2>
         <div id="standings-wrap"></div>
@@ -844,6 +853,164 @@ async function loadHistory(){
   // where trading is off, never loaded it at all). Cached, so this is free on repeat.
   try{document.getElementById('hist-lbl').textContent='Loading drafts...';await loadDraftSlots(H.chain);}catch(e){}
   histLoaded=true;hide('hist-loading');renderHistory();show('hist-content');buildSecNav();
+}
+
+// ══════════ League Pulse ══════════
+// The app computes a lot and says nothing: eight tables the reader has to interpret.
+// These rules read the numbers already derived elsewhere and write the headline.
+// Every rule is phase-aware, so the section still has something to say in July.
+// Each candidate carries a score (how notable it is); the top few win.
+function pushIns(list,score,tone,icon,text){if(score>0&&text)list.push({score,tone,icon,text});}
+function insTeam(rid){const r=S.rosters.find(x=>x.roster_id===rid);return r?`<strong>${teamName(r)}</strong>`:'A team';}
+function rosterAvgAge(r){
+  const ages=(r.players||[]).map(p=>S.players[p]?.age).filter(Boolean);
+  return ages.length?ages.reduce((a,b)=>a+b,0)/ages.length:0;
+}
+function buildInsights(){
+  const out=[];
+  const inSeason=S.week>0;
+  const over=leagueStatus==='complete';
+  const pre=(leagueStatus==='predraft'||leagueStatus==='drafting');
+
+  // ---- in-season: luck, efficiency, streaks, waivers ----
+  if(inSeason&&leagueType!=='chopped'){
+    try{
+      const ap=Object.values(computeAllPlay()).filter(r=>r.weeks>0);
+      if(ap.length>2){
+        const ranked=[...ap].sort((a,b)=>b.apPct-a.apPct);
+        const rankOf={};ranked.forEach((r,i)=>rankOf[r.rid]=i+1);
+        const lucky=[...ap].sort((a,b)=>b.luck-a.luck)[0];
+        const unlucky=[...ap].sort((a,b)=>a.luck-b.luck)[0];
+        if(lucky&&lucky.luck>=1){
+          pushIns(out,lucky.luck*24,'bad','🍀',
+            `${insTeam(lucky.rid)} is ${lucky.actualW}-${lucky.actualL} but only #${rankOf[lucky.rid]} in all-play. That's ${lucky.luck.toFixed(1)} wins above what their scoring earned, so expect regression.`);
+        }
+        if(unlucky&&unlucky.luck<=-1){
+          pushIns(out,Math.abs(unlucky.luck)*24,'good','💀',
+            `${insTeam(unlucky.rid)} is ${unlucky.actualW}-${unlucky.actualL} despite the #${rankOf[unlucky.rid]} all-play record. The schedule has cost them about ${Math.abs(unlucky.luck).toFixed(1)} wins.`);
+        }
+      }
+    }catch(e){}
+    try{
+      const eff=Object.values(computeEfficiency()).filter(r=>r.weeks>0&&r.optimal>0);
+      if(eff.length>2){
+        const worst=[...eff].sort((a,b)=>a.eff-b.eff)[0];
+        const best=[...eff].sort((a,b)=>b.eff-a.eff)[0];
+        if(worst&&worst.lost>0){
+          pushIns(out,Math.min(90,worst.lost/2),'bad','🪑',
+            `${insTeam(worst.rid)} has left ${worst.lost.toFixed(0)} points on the bench this season, more than anyone. That's ${(worst.eff*100).toFixed(0)}% lineup efficiency.`);
+        }
+        if(best&&best.eff>=0.95){
+          pushIns(out,(best.eff-0.9)*400,'good','🎯',
+            `${insTeam(best.rid)} has started the right lineup ${(best.eff*100).toFixed(0)}% of the time, best in the league.`);
+        }
+      }
+    }catch(e){}
+    try{
+      S.rosters.forEach(r=>{
+        const st=getStreak(r);
+        const n=parseInt(String(st).slice(1))||0;
+        if(n>=3)pushIns(out,n*14,st.startsWith('W')?'good':'bad',st.startsWith('W')?'🔥':'🧊',
+          `${insTeam(r.roster_id)} has ${st.startsWith('W')?'won':'lost'} ${n} straight.`);
+      });
+    }catch(e){}
+    try{
+      const budget=S.league?.settings?.waiver_budget||0;
+      if(budget){
+        const spend={};
+        (S.transactions||[]).filter(t=>t.status==='complete'&&t.type==='waiver'&&t.settings)
+          .forEach(t=>{const pid=Object.keys(t.adds||{})[0];const rid=pid?t.adds[pid]:null;if(rid!=null)spend[rid]=(spend[rid]||0)+(t.settings.waiver_bid||0);});
+        const top=Object.entries(spend).sort((a,b)=>b[1]-a[1])[0];
+        if(top&&top[1]>=budget*0.7){
+          pushIns(out,(top[1]/budget)*55,'bad','💸',
+            `${insTeam(parseInt(top[0]))} has spent $${top[1]} of their $${budget} waiver budget, with $${budget-top[1]} left for the rest of the year.`);
+        }
+      }
+    }catch(e){}
+  }
+
+  // ---- chopped: who's on the block ----
+  if(inSeason&&leagueType==='chopped'){
+    try{
+      const alive=S.rosters.filter(r=>!isEliminated(r)).map(r=>({r,pts:rosterTotalPoints(r)})).sort((a,b)=>a.pts-b.pts);
+      if(alive.length>1){
+        pushIns(out,95,'bad','🪓',
+          `${insTeam(alive[0].r.roster_id)} is last at ${alive[0].pts.toFixed(1)} points and goes next unless something changes. ${alive.length} teams still alive.`);
+      }
+    }catch(e){}
+  }
+
+  // ---- year-round: picks, roster age, trade activity ----
+  try{
+    if(leagueType==='dynasty'||leagueType==='keeper'){
+      const data=pickInventory();
+      if(data&&tradedPicks.length){
+        const base=data.rounds*data.seasons.length;
+        const totals=S.rosters.map(r=>({rid:r.roster_id,n:data.seasons.reduce((s,y)=>s+(data.inv[r.roster_id]?.[y]||[]).length,0)}));
+        const hoard=[...totals].sort((a,b)=>b.n-a.n)[0];
+        const sold=[...totals].sort((a,b)=>a.n-b.n)[0];
+        if(hoard&&hoard.n-base>=2)pushIns(out,(hoard.n-base)*11+(pre?45:0),'neutral','🎟️',
+          `${insTeam(hoard.rid)} controls ${hoard.n} future picks, ${hoard.n-base} more than they started with. That's a rebuild.`);
+        if(sold&&base-sold.n>=2)pushIns(out,(base-sold.n)*11+(pre?45:0),'neutral','⏳',
+          `${insTeam(sold.rid)} has dealt away ${base-sold.n} future picks and is down to ${sold.n}. They're going for it now.`);
+      }
+      const aged=S.rosters.map(r=>({rid:r.roster_id,age:rosterAvgAge(r)})).filter(x=>x.age>0);
+      if(aged.length>2){
+        const young=[...aged].sort((a,b)=>a.age-b.age)[0];
+        const old=[...aged].sort((a,b)=>b.age-a.age)[0];
+        if(old.age-young.age>=2){
+          pushIns(out,(old.age-young.age)*7+(pre?30:0),'neutral','👶',
+            `${insTeam(young.rid)} has the youngest roster at ${young.age.toFixed(1)} years, against ${insTeam(old.rid)} at ${old.age.toFixed(1)}.`);
+        }
+      }
+    }
+  }catch(e){}
+  try{
+    const trades=(S.transactions||[]).filter(t=>t.status==='complete'&&t.type==='trade');
+    if(trades.length){
+      const cnt={};
+      trades.forEach(t=>(t.roster_ids||[]).forEach(rid=>cnt[rid]=(cnt[rid]||0)+1));
+      const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0];
+      if(top&&top[1]>=3)pushIns(out,top[1]*8+(pre?34:0),'neutral','🔄',
+        `${insTeam(parseInt(top[0]))} has made ${top[1]} trades, the most in the league. ${trades.length} total across all managers.`);
+      if(pre&&trades.length>=2)pushIns(out,35,'neutral','📋',
+        `${trades.length} trades have already gone through this offseason.`);
+    }
+  }catch(e){}
+
+  // ---- offseason: draft countdown ----
+  if(pre){
+    try{
+      const d=Object.values(draftSlotsBySeason).find(x=>x&&!x.complete);
+      const ordered=d&&d.rosterToCol&&Object.keys(d.rosterToCol).length;
+      if(ordered){
+        const first=Object.entries(d.rosterToCol).find(([,col])=>col===1);
+        if(first)pushIns(out,60,'neutral','🥇',
+          `${insTeam(parseInt(first[0]))} holds the 1.01 in the upcoming draft.`);
+      }
+    }catch(e){}
+  }
+
+  // ---- season complete ----
+  if(over){
+    try{
+      const champ=H?.seasons?.find(s=>s.year===CUR_YEAR)?.champRosterId;
+      if(champ)pushIns(out,100,'good','🏆',`${insTeam(champ)} won it all.`);
+    }catch(e){}
+  }
+
+  // de-dupe identical text, highest score wins, cap the list
+  const seen=new Set();
+  return out.sort((a,b)=>b.score-a.score).filter(i=>{if(seen.has(i.text))return false;seen.add(i.text);return true;}).slice(0,4);
+}
+function renderInsights(){
+  const sec=document.getElementById('sec-pulse'),wrap=document.getElementById('pulse-wrap');
+  if(!sec||!wrap)return;
+  let items=[];
+  try{items=buildInsights();}catch(e){items=[];}
+  if(!items.length){sec.classList.add('hidden');wrap.innerHTML='';return;}
+  sec.classList.remove('hidden');
+  wrap.innerHTML=`<div class="pulse-grid">${items.map(i=>`<div class="pulse-card pulse-${i.tone}"><span class="pulse-icon">${i.icon}</span><div class="pulse-text">${i.text}</div></div>`).join('')}</div>`;
 }
 
 // ══════════ Team identity ══════════
@@ -1372,7 +1539,7 @@ function renderManagerProfiles(trades){const profiles={};S.rosters.forEach(r=>{c
 function switchTab(t){['season','history','trades'].forEach(tab=>{document.getElementById(`tab-${tab}`).classList.toggle('active',t===tab);document.getElementById(`pane-${tab}`).classList.toggle('hidden',t!==tab);});_activeSecId=null;_jumpUntil=0;window.scrollTo({top:0});if(t==='history'&&!histLoaded)loadHistory();if(t==='trades'){if(!tradesEnabled(S.league)){document.getElementById('trades-disabled').classList.remove('hidden');document.getElementById('trades-content').classList.add('hidden');buildSecNav();return;}document.getElementById('trades-disabled').classList.add('hidden');document.getElementById('trades-content').classList.remove('hidden');if(!histLoaded)loadHistory().then(()=>initTradeTab());else initTradeTab();}buildSecNav();}
 function switchMTab(t){document.getElementById('mtab-roster').classList.toggle('active',t==='roster');document.getElementById('mtab-history').classList.toggle('active',t==='history');document.getElementById('mb-roster').classList.toggle('hidden',t!=='roster');document.getElementById('mb-history').classList.toggle('hidden',t!=='history');}
 
-function renderDash(){hideLoad();renderLeagueFormatRow();document.getElementById('league-name-hdr').textContent=S.league?.name||'';const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent=typeLabel(leagueType);lth.className='league-type-hdr lth-'+leagueType;}show('hdr-right');show('dash');if(leagueStatus==='predraft'||leagueStatus==='drafting'){renderPredraft();renderPredraftActivity();document.getElementById('season-content').classList.add('hidden');document.getElementById('predraft-wrap').classList.remove('hidden');}else{document.getElementById('predraft-wrap').classList.add('hidden');document.getElementById('predraft-wrap').innerHTML='';document.getElementById('season-content').classList.remove('hidden');renderSnap();renderStandingsSection();renderLuck();renderEfficiency();renderWaivers();renderPicks();renderAge();renderTx();renderMgr();}switchTab('season');}
+function renderDash(){hideLoad();renderLeagueFormatRow();document.getElementById('league-name-hdr').textContent=S.league?.name||'';const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent=typeLabel(leagueType);lth.className='league-type-hdr lth-'+leagueType;}show('hdr-right');show('dash');if(leagueStatus==='predraft'||leagueStatus==='drafting'){renderPredraft();renderPredraftActivity();document.getElementById('season-content').classList.remove('hidden');['sec-standings','sec-luck','sec-eff','sec-waiver','sec-activity','sec-elim'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));renderSnap();renderPicks();const rostered=S.rosters.some(r=>(r.players||[]).length);if(rostered){renderAge();renderMgr();}else{['sec-age','sec-managers'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));}renderInsights();document.getElementById('predraft-wrap').classList.remove('hidden');}else{document.getElementById('predraft-wrap').classList.add('hidden');document.getElementById('predraft-wrap').innerHTML='';document.getElementById('season-content').classList.remove('hidden');['sec-standings','sec-activity','sec-age','sec-managers'].forEach(id=>document.getElementById(id)?.classList.remove('hidden'));renderSnap();renderStandingsSection();renderLuck();renderEfficiency();renderWaivers();renderPicks();renderAge();renderTx();renderMgr();renderInsights();}switchTab('season');}
 function renderPredraft(){const l=S.league;const s=l.settings||{};const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const typeDesc={chopped:'Lowest score each week gets chopped. Last team standing wins.',dynasty:'Keep your roster year to year. Build for the long haul.',keeper:'Carry select players into next season.',redraft:'Fresh draft every year. Win it this season.'}[leagueType];document.getElementById('predraft-wrap').innerHTML=`<div class="predraft-panel"><div class="predraft-icon">${leagueType==='chopped'?'🪓':'📋'}</div><h3>${leagueStatus==='drafting'?'Draft in progress':'Draft hasn\'t happened yet'}</h3><p>${l.name} is a <strong>${typeLabel(leagueType)}</strong> league. ${typeDesc} Standings, rosters, and activity will populate here once the draft completes and games are played.</p><div class="predraft-meta"><div class="predraft-stat"><div class="pv">${l.total_rosters}</div><div class="pl">Teams</div></div><div class="predraft-stat"><div class="pv">${scoring}</div><div class="pl">Scoring</div></div><div class="predraft-stat"><div class="pv">${s.draft_rounds||'?'}</div><div class="pl">Rounds</div></div><div class="predraft-stat"><div class="pv">${l.season}</div><div class="pl">Season</div></div></div><p style="font-size:.8rem;color:var(--tm);margin-top:16px">💡 Past seasons are already available — check the <strong>History</strong> tab to see last year's results.</p></div>`;}
 function renderPredraftActivity(){
   const txs=(S.transactions||[]).filter(t=>t.status==='complete').sort((a,b)=>b.created-a.created);

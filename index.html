@@ -322,6 +322,11 @@ table.ht tr:hover td{background:var(--card-h)}
 .te-btn:hover{border-color:var(--acc);color:var(--acc)}
 .te-btn.active{background:var(--acc-g);border-color:var(--acc);color:var(--acc)}
 .champs-row{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:8px}
+.stitle-toggle{cursor:pointer;user-select:none}
+.stitle-toggle:hover{color:var(--tp)}
+.sec-chevron{font-size:.7rem;color:var(--tm);transition:color .15s;flex-shrink:0}
+.stitle-toggle:hover .sec-chevron{color:var(--acc)}
+.sec.collapsed>*:not(.stitle){display:none!important}
 .pulse-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:10px}
 .pulse-card{display:flex;gap:11px;align-items:flex-start;background:var(--card);border:1px solid var(--brd);border-radius:var(--radl);padding:14px 16px;border-left-width:3px}
 .pulse-good{border-left-color:var(--grn)}
@@ -495,9 +500,10 @@ header h1{font-size:1.05rem}
 <div id="dash" class="hidden">
   <div class="navwrap">
     <div class="tabs">
-      <button class="tab active" id="tab-season" onclick="switchTab('season')">This Season</button>
+      <button class="tab active" id="tab-season" onclick="switchTab('season')">Season</button>
+      <button class="tab hidden" id="tab-analytics" onclick="switchTab('analytics')">Analytics</button>
       <button class="tab" id="tab-history" onclick="switchTab('history')">History</button>
-      <button class="tab" id="tab-trades" onclick="switchTab('trades')">Trade Analyzer</button>
+      <button class="tab" id="tab-trades" onclick="switchTab('trades')">Trades</button>
     </div>
     <div class="secnav hidden" id="secnav"></div>
   </div>
@@ -539,6 +545,7 @@ header h1{font-size:1.05rem}
       </div>
     </div>
   </div>
+  <div id="pane-analytics" class="hidden"></div>
   <div id="pane-history" class="hidden">
     <div id="hist-loading" class="hidden"><div class="spin"></div><p class="spinlabel" id="hist-lbl">Loading historical seasons...</p></div>
     <div id="hist-content" class="hidden">
@@ -853,6 +860,66 @@ async function loadHistory(){
   // where trading is off, never loaded it at all). Cached, so this is free on repeat.
   try{document.getElementById('hist-lbl').textContent='Loading drafts...';await loadDraftSlots(H.chain);}catch(e){}
   histLoaded=true;hide('hist-loading');renderHistory();show('hist-content');buildSecNav();
+}
+
+// ══════════ Tab layout + collapsible sections ══════════
+// This Season had 11 sections against 3 in Trades. Rather than move blocks of markup,
+// the sections are relocated at runtime: the render functions keep targeting the same
+// element ids, so nothing downstream has to know they moved.
+const TAB_LAYOUT={
+  'pane-analytics':['sec-luck','sec-eff','sec-waiver','sec-age']
+};
+function layoutTabs(){
+  const an=document.getElementById('pane-analytics');
+  if(an)TAB_LAYOUT['pane-analytics'].forEach(id=>{const el=document.getElementById(id);if(el&&el.parentElement!==an)an.appendChild(el);});
+  // Pick inventory is an asset view, so it belongs with trades.
+  const tr=document.getElementById('trades-content'),pk=document.getElementById('sec-picks');
+  if(tr&&pk&&pk.parentElement!==tr)tr.insertBefore(pk,tr.firstChild);
+}
+// A tab with nothing visible in it (Analytics before any games are played) is hidden
+// rather than left as a dead end.
+function syncTabVisibility(){
+  const pane=document.getElementById('pane-analytics'),btn=document.getElementById('tab-analytics');
+  if(!pane||!btn)return;
+  const any=[...pane.querySelectorAll('.sec')].some(el=>!el.classList.contains('hidden'));
+  btn.classList.toggle('hidden',!any);
+  if(!any&&btn.classList.contains('active'))switchTab('season');
+}
+
+const COLLAPSE_KEY='sl_collapsed_v1';
+function collapsedSet(){
+  try{const a=JSON.parse(localStorage.getItem(COLLAPSE_KEY)||'[]');return new Set(Array.isArray(a)?a:[]);}catch(e){return new Set();}
+}
+function saveCollapsed(set){try{localStorage.setItem(COLLAPSE_KEY,JSON.stringify([...set]));}catch(e){}}
+function toggleSec(sec){
+  if(!sec||!sec.id)return;
+  const set=collapsedSet();
+  const now=sec.classList.toggle('collapsed');
+  if(now)set.add(sec.id);else set.delete(sec.id);
+  saveCollapsed(set);
+  const ch=sec.querySelector('.sec-chevron');
+  if(ch)ch.textContent=now?'▸':'▾';
+}
+// Sections start expanded; a collapse is remembered per viewer.
+function initCollapse(){
+  const set=collapsedSet();
+  document.querySelectorAll('.sec[data-sec]').forEach(sec=>{
+    const h=sec.querySelector('.stitle');
+    if(!h||!sec.id)return;
+    if(!h.dataset.collapseReady){
+      h.dataset.collapseReady='1';
+      h.classList.add('stitle-toggle');
+      h.setAttribute('role','button');
+      h.setAttribute('tabindex','0');
+      h.insertAdjacentHTML('beforeend','<span class="sec-chevron">▾</span>');
+      h.addEventListener('click',()=>toggleSec(sec));
+      h.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggleSec(sec);}});
+    }
+    const want=set.has(sec.id);
+    sec.classList.toggle('collapsed',want);
+    const ch=sec.querySelector('.sec-chevron');
+    if(ch)ch.textContent=want?'▸':'▾';
+  });
 }
 
 // ══════════ League Pulse ══════════
@@ -1536,10 +1603,10 @@ function evaluateTrade(){const valA=evalAssetsA.reduce((s,a)=>s+assetValue(a),0)
 function clearEvaluator(){evalAssetsA=[];evalAssetsB=[];refreshEvalUI();document.getElementById('eval-result-box').classList.add('hidden');document.getElementById('eval-search-a').value='';document.getElementById('eval-search-b').value='';}
 function renderManagerProfiles(trades){const profiles={};S.rosters.forEach(r=>{const u=S.users.find(u=>u.user_id===r.owner_id)||{};profiles[r.roster_id]={name:u.display_name||u.username||'Unknown',rosterId:r.roster_id,trades:0,valueGained:0,valueLost:0,wins:0,losses:0,ties:0};});trades.forEach(t=>{const g=gradeTrade(t);if(!g)return;[g.ridA,g.ridB].forEach(rid=>{if(!profiles[rid])return;profiles[rid].trades++;if(g.isTie){profiles[rid].ties++;}else if(String(rid)===String(g.winner)){profiles[rid].valueGained+=(Math.max(g.valA,g.valB)-Math.min(g.valA,g.valB));profiles[rid].wins++;}else{profiles[rid].valueLost+=(Math.max(g.valA,g.valB)-Math.min(g.valA,g.valB));profiles[rid].losses++;}});});const sorted=Object.values(profiles).sort((a,b)=>b.trades-a.trades);document.getElementById('profile-grid').innerHTML=sorted.map(p=>{if(p.trades===0)return`<div class="profile-card"><div class="profile-name">${p.name}</div><p style="font-size:.8rem;color:var(--tm)">No trades found.</p></div>`;const netVal=p.valueGained-p.valueLost;const decidedTrades=p.wins+p.losses;const winRate=decidedTrades>0?Math.round((p.wins/decidedTrades)*100):null;const record=p.ties>0?`${p.wins}-${p.losses}-${p.ties} (W-L-T)`:`${p.wins}-${p.losses}`;const winRateStr=winRate!==null?`${winRate}% win rate`:'—';const tags=[];const addCount=trades.filter(t=>(t.roster_ids||[]).includes(p.rosterId)&&Object.values(t.adds||{}).includes(p.rosterId)).length;const dropCount=trades.filter(t=>(t.roster_ids||[]).includes(p.rosterId)&&Object.values(t.drops||{}).includes(p.rosterId)).length;if(addCount>dropCount*1.3)tags.push('<span class="buyer-tag">Buyer</span>');else if(dropCount>addCount*1.3)tags.push('<span class="seller-tag">Seller</span>');else tags.push('<span class="balanced-tag">Balanced</span>');if(decidedTrades>=3&&winRate>=65)tags.push('<span class="sharp-tag">Sharp</span>');else if(decidedTrades>=3&&winRate<=35)tags.push('<span class="generous-tag">Generous</span>');return`<div class="profile-card"><div class="profile-name">${p.name}</div><div class="profile-stats"><div class="profile-stat"><span class="profile-stat-label">Trades</span><span class="profile-stat-val">${p.trades}</span></div><div class="profile-stat"><span class="profile-stat-label">Record</span><span class="profile-stat-val">${record}</span></div><div class="profile-stat"><span class="profile-stat-label">Win rate</span><span class="profile-stat-val">${winRateStr}</span></div><div class="profile-stat"><span class="profile-stat-label">Net value</span><span class="profile-stat-val" style="color:${netVal>=0?'var(--grn)':'var(--red)'}">${netVal>=0?'+':''}${netVal.toLocaleString()}</span></div></div><div class="profile-tags">${tags.join('')}</div></div>`;}).join('');}
 
-function switchTab(t){['season','history','trades'].forEach(tab=>{document.getElementById(`tab-${tab}`).classList.toggle('active',t===tab);document.getElementById(`pane-${tab}`).classList.toggle('hidden',t!==tab);});_activeSecId=null;_jumpUntil=0;window.scrollTo({top:0});if(t==='history'&&!histLoaded)loadHistory();if(t==='trades'){if(!tradesEnabled(S.league)){document.getElementById('trades-disabled').classList.remove('hidden');document.getElementById('trades-content').classList.add('hidden');buildSecNav();return;}document.getElementById('trades-disabled').classList.add('hidden');document.getElementById('trades-content').classList.remove('hidden');if(!histLoaded)loadHistory().then(()=>initTradeTab());else initTradeTab();}buildSecNav();}
+function switchTab(t){['season','analytics','history','trades'].forEach(tab=>{document.getElementById(`tab-${tab}`).classList.toggle('active',t===tab);document.getElementById(`pane-${tab}`).classList.toggle('hidden',t!==tab);});_activeSecId=null;_jumpUntil=0;window.scrollTo({top:0});if(t==='history'&&!histLoaded)loadHistory();if(t==='trades'){if(!tradesEnabled(S.league)){document.getElementById('trades-disabled').classList.remove('hidden');document.getElementById('trades-content').classList.add('hidden');buildSecNav();return;}document.getElementById('trades-disabled').classList.add('hidden');document.getElementById('trades-content').classList.remove('hidden');if(!histLoaded)loadHistory().then(()=>initTradeTab());else initTradeTab();}buildSecNav();}
 function switchMTab(t){document.getElementById('mtab-roster').classList.toggle('active',t==='roster');document.getElementById('mtab-history').classList.toggle('active',t==='history');document.getElementById('mb-roster').classList.toggle('hidden',t!=='roster');document.getElementById('mb-history').classList.toggle('hidden',t!=='history');}
 
-function renderDash(){hideLoad();renderLeagueFormatRow();document.getElementById('league-name-hdr').textContent=S.league?.name||'';const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent=typeLabel(leagueType);lth.className='league-type-hdr lth-'+leagueType;}show('hdr-right');show('dash');if(leagueStatus==='predraft'||leagueStatus==='drafting'){renderPredraft();renderPredraftActivity();document.getElementById('season-content').classList.remove('hidden');['sec-standings','sec-luck','sec-eff','sec-waiver','sec-activity','sec-elim'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));renderSnap();renderPicks();const rostered=S.rosters.some(r=>(r.players||[]).length);if(rostered){renderAge();renderMgr();}else{['sec-age','sec-managers'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));}renderInsights();document.getElementById('predraft-wrap').classList.remove('hidden');}else{document.getElementById('predraft-wrap').classList.add('hidden');document.getElementById('predraft-wrap').innerHTML='';document.getElementById('season-content').classList.remove('hidden');['sec-standings','sec-activity','sec-age','sec-managers'].forEach(id=>document.getElementById(id)?.classList.remove('hidden'));renderSnap();renderStandingsSection();renderLuck();renderEfficiency();renderWaivers();renderPicks();renderAge();renderTx();renderMgr();renderInsights();}switchTab('season');}
+function renderDash(){hideLoad();renderLeagueFormatRow();document.getElementById('league-name-hdr').textContent=S.league?.name||'';const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent=typeLabel(leagueType);lth.className='league-type-hdr lth-'+leagueType;}show('hdr-right');show('dash');if(leagueStatus==='predraft'||leagueStatus==='drafting'){renderPredraft();renderPredraftActivity();document.getElementById('season-content').classList.remove('hidden');['sec-standings','sec-luck','sec-eff','sec-waiver','sec-activity','sec-elim'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));renderSnap();renderPicks();const rostered=S.rosters.some(r=>(r.players||[]).length);if(rostered){renderAge();renderMgr();}else{['sec-age','sec-managers'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));}renderInsights();document.getElementById('predraft-wrap').classList.remove('hidden');}else{document.getElementById('predraft-wrap').classList.add('hidden');document.getElementById('predraft-wrap').innerHTML='';document.getElementById('season-content').classList.remove('hidden');['sec-standings','sec-activity','sec-age','sec-managers'].forEach(id=>document.getElementById(id)?.classList.remove('hidden'));renderSnap();renderStandingsSection();renderLuck();renderEfficiency();renderWaivers();renderPicks();renderAge();renderTx();renderMgr();renderInsights();}layoutTabs();syncTabVisibility();switchTab('season');}
 function renderPredraft(){const l=S.league;const s=l.settings||{};const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const typeDesc={chopped:'Lowest score each week gets chopped. Last team standing wins.',dynasty:'Keep your roster year to year. Build for the long haul.',keeper:'Carry select players into next season.',redraft:'Fresh draft every year. Win it this season.'}[leagueType];document.getElementById('predraft-wrap').innerHTML=`<div class="predraft-panel"><div class="predraft-icon">${leagueType==='chopped'?'🪓':'📋'}</div><h3>${leagueStatus==='drafting'?'Draft in progress':'Draft hasn\'t happened yet'}</h3><p>${l.name} is a <strong>${typeLabel(leagueType)}</strong> league. ${typeDesc} Standings, rosters, and activity will populate here once the draft completes and games are played.</p><div class="predraft-meta"><div class="predraft-stat"><div class="pv">${l.total_rosters}</div><div class="pl">Teams</div></div><div class="predraft-stat"><div class="pv">${scoring}</div><div class="pl">Scoring</div></div><div class="predraft-stat"><div class="pv">${s.draft_rounds||'?'}</div><div class="pl">Rounds</div></div><div class="predraft-stat"><div class="pv">${l.season}</div><div class="pl">Season</div></div></div><p style="font-size:.8rem;color:var(--tm);margin-top:16px">💡 Past seasons are already available — check the <strong>History</strong> tab to see last year's results.</p></div>`;}
 function renderPredraftActivity(){
   const txs=(S.transactions||[]).filter(t=>t.status==='complete').sort((a,b)=>b.created-a.created);
@@ -1715,7 +1782,7 @@ function currentContextLabel(){
 // ══════════ Section navigation (jump-to + scroll spy) ══════════
 let _spyTicking=false,_activeSecId=null,_jumpUntil=0,_resizeTimer=null,_secEls=[],_navH=90,_topShown=false;
 function visibleSections(){
-  const pane=document.querySelector('#pane-season:not(.hidden), #pane-history:not(.hidden), #pane-trades:not(.hidden)');
+  const pane=document.querySelector('#pane-season:not(.hidden), #pane-analytics:not(.hidden), #pane-history:not(.hidden), #pane-trades:not(.hidden)');
   if(!pane)return[];
   return[...pane.querySelectorAll('.sec[data-sec]')].filter(el=>{
     if(el.classList.contains('hidden'))return false;
@@ -1728,11 +1795,12 @@ function visibleSections(){
 function buildSecNav(){
   const nav=document.getElementById('secnav');if(!nav)return;
   const secs=visibleSections();
-  if(secs.length<2){nav.classList.add('hidden');nav.innerHTML='';_secEls=[];_activeSecId=null;return;}
+  if(secs.length<2){initCollapse();nav.classList.add('hidden');nav.innerHTML='';_secEls=[];_activeSecId=null;return;}
   nav.innerHTML=secs.map((el,i)=>{
     if(!el.id)el.id='sec-auto-'+i;
     return`<button class="secchip" data-target="${el.id}" onclick="jumpToSec('${el.id}')">${el.dataset.sec}</button>`;
   }).join('')+`<button class="secchip chip-fb" onclick="openFeedback()" title="Send feedback about this screen">💬 Feedback</button>`;
+  initCollapse();
   nav.classList.remove('hidden');
   _activeSecId=null;
   _secEls=secs;

@@ -142,6 +142,29 @@ table.st th{text-align:left;padding:7px 11px;color:var(--tm);font-weight:600;bor
 table.st td{padding:9px 11px;border-bottom:1px solid var(--brd)}
 table.st tr:last-child td{border-bottom:none}
 table.st tr:hover td{background:var(--card-h)}
+.po-bar{display:inline-block;vertical-align:middle;width:84px;height:7px;background:var(--brd);border-radius:4px;overflow:hidden;margin-right:8px}
+#sec-playoffs table.st td,#sec-playoffs table.st th{white-space:nowrap}
+/* On a phone the bar is the first thing that can afford to give up width,
+   so the Status tag stays on screen instead of scrolling off. */
+/* On a phone the bar goes entirely rather than squeezing the manager names down to
+   'manag...'. The percentage carries the information; the bar only decorates it. */
+@media(max-width:480px){.po-bar{display:none}.po-pct{font-size:.8rem}
+  /* Avg Seed is the one column here nobody opens the app for, so it gives way
+     on a phone and the Status tag stays fully on screen. It's still reachable
+     by scrolling the card sideways. */
+  #sec-playoffs table.st th:nth-child(6),#sec-playoffs table.st td:nth-child(6){display:none}
+  /* Trim the padding and cap the name column so all five remaining columns fit
+     a 390px screen without sideways scrolling. */
+  #sec-playoffs table.st th,#sec-playoffs table.st td{padding-left:7px;padding-right:7px}
+  #sec-playoffs table.st td:nth-child(2){max-width:140px}
+  #sec-playoffs table.st td:nth-child(2) *{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.po-fill{height:100%;border-radius:4px}
+.po-pct{font-size:.78rem;font-weight:700;color:var(--tp);vertical-align:middle}
+.po-tag{font-size:.7rem;font-weight:700;padding:2px 7px;border-radius:5px;white-space:nowrap}
+.po-clinch{background:rgba(34,197,94,.15);color:var(--grn)}
+.po-hunt{background:rgba(124,92,252,.15);color:var(--acc)}
+.po-must{background:rgba(234,179,8,.15);color:var(--ylw)}
+.po-elim{background:rgba(239,68,68,.15);color:var(--red)}
 .py{color:var(--grn);font-size:.72rem;font-weight:700}.pb{color:var(--ylw);font-size:.72rem;font-weight:700}.pn{color:var(--red);font-size:.72rem;font-weight:700}
 .sw{color:var(--grn);font-weight:600}.sl2{color:var(--red);font-weight:600}
 .agrid{display:flex;flex-direction:column;gap:9px}
@@ -560,6 +583,7 @@ header h1{font-size:1.05rem}
       <div class="sec" id="sec-standings" data-sec="Standings"><h2 class="stitle" id="standings-title">Standings &amp; Playoff Picture</h2>
         <div id="standings-wrap"></div>
       </div>
+      <div class="sec hidden" id="sec-playoffs" data-sec="Playoff Odds"><h2 class="stitle">Playoff Odds &amp; Scenarios</h2><div id="playoff-wrap"></div></div>
       <div class="sec hidden" id="elim-sec" data-sec="Eliminated"><h2 class="stitle">Eliminated Teams</h2>
         <div class="card"><div class="elim-grid" id="elim-grid"></div></div>
       </div>
@@ -963,6 +987,18 @@ async function loadDash(id){
       lbl('Loading matchups...');const wks=Array.from({length:S.week},(_,i)=>i+1);
       const mrs=await Promise.all(wks.map(w=>api('/league/'+id+'/matchups/'+w)));S.matchups={};wks.forEach((w,i)=>S.matchups[w]=mrs[i]);
     }else{S.matchups={};}
+    // Unplayed weeks still return their PAIRINGS (with points 0), which is exactly what
+    // playoff odds need: the remaining schedule is known even though the scores aren't.
+    S.futureMatchups={};
+    const lastReg=(league.settings?.playoff_week_start||15)-1;
+    if(S.week>0&&leagueStatus==='inseason'&&lastReg>S.week){
+      const fw=[];for(let w=S.week+1;w<=lastReg;w++)fw.push(w);
+      if(fw.length){
+        lbl('Loading remaining schedule...');
+        const fr=await Promise.all(fw.map(w=>api('/league/'+id+'/matchups/'+w).catch(()=>[])));
+        fw.forEach((w,i)=>S.futureMatchups[w]=fr[i]||[]);
+      }
+    }
     // Transactions ALWAYS load, regardless of draft or season phase — offseason and
     // preseason trades matter. Sleeper keys them by round (leg); before games start
     // everything lands on leg 1.
@@ -1324,6 +1360,28 @@ function buildInsights(){
     try{
       const champ=H?.seasons?.find(s=>s.year===CUR_YEAR)?.champRosterId;
       if(champ)pushIns(out,100,'good','🏆',`${insTeam(champ)} won it all.`);
+    }catch(e){}
+  }
+
+  // Playoff race. Reads the simulation the odds table already ran, so it costs nothing.
+  // "Closest call" is whoever sits nearest a coin flip; if the two nearest play each
+  // other before the bracket, that game is the one to circle.
+  if(S.playoffSim&&S.playoffSim.weeks>0){
+    try{
+      const c=S.rosters.map(r=>({r,o:S.playoffSim.res[r.roster_id]?.odds}))
+        .filter(x=>x.o!=null&&x.o>2&&x.o<98)
+        .sort((a,b)=>Math.abs(a.o-50)-Math.abs(b.o-50));
+      if(c.length){
+        const t=c[0];let extra='';
+        if(c.length>1){
+          const u=c[1];
+          const meet=S.playoffSim.sched.find(wk=>wk.games.some(g=>g.includes(t.r.roster_id)&&g.includes(u.r.roster_id)));
+          extra=meet?` They play ${teamName(u.r)} in Week ${meet.week}.`
+                    :` ${teamName(u.r)} is the other coin flip at ${Math.round(u.o)}%.`;
+        }
+        const wk=S.playoffSim.weeks;
+        pushIns(out,72,'neutral','\uD83C\uDFB2',`The race to watch: ${insTeam(t.r.roster_id)} is at <strong>${Math.round(t.o)}%</strong> to make the playoffs with ${wk} week${wk!==1?'s':''} to play.${extra}`);
+      }
     }catch(e){}
   }
 
@@ -1968,7 +2026,7 @@ function safeRender(fn,label){
     failedSections.push(label);
   }
 }
-function renderDash(){hideLoad();failedSections=[];safeRender(renderLeagueFormatRow,'Format');document.getElementById('league-name-hdr').textContent=S.league?.name||'';const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent=typeLabel(leagueType);lth.className='league-type-hdr lth-'+leagueType;}show('hdr-right');show('dash');if(leagueStatus==='predraft'||leagueStatus==='drafting'){safeRender(renderPredraft,'Pre-draft');safeRender(renderPredraftActivity,'Offseason Activity');document.getElementById('season-content').classList.remove('hidden');['sec-standings','sec-luck','sec-eff','sec-waiver','sec-activity','sec-elim'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));safeRender(renderSnap,'Snapshot');const rostered=S.rosters.some(r=>(r.players||[]).length);if(rostered){safeRender(renderAge,'Roster Age');safeRender(renderMgr,'Managers');}else{['sec-age','sec-managers'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));}safeRender(renderInsights,'Pulse');document.getElementById('predraft-wrap').classList.remove('hidden');}else{document.getElementById('predraft-wrap').classList.add('hidden');document.getElementById('predraft-wrap').innerHTML='';document.getElementById('season-content').classList.remove('hidden');['sec-standings','sec-activity','sec-age','sec-managers'].forEach(id=>document.getElementById(id)?.classList.remove('hidden'));failedSections=[];safeRender(renderSnap,'Snapshot');safeRender(renderStandingsSection,'Standings');safeRender(renderLuck,'Luck');safeRender(renderEfficiency,'Efficiency');safeRender(renderWaivers,'Waivers');safeRender(renderAge,'Roster Age');safeRender(renderTx,'Activity');safeRender(renderMgr,'Managers');safeRender(renderInsights,'Pulse');}layoutTabs();syncTabVisibility();switchTab('season');}
+function renderDash(){hideLoad();failedSections=[];safeRender(renderLeagueFormatRow,'Format');document.getElementById('league-name-hdr').textContent=S.league?.name||'';const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent=typeLabel(leagueType);lth.className='league-type-hdr lth-'+leagueType;}show('hdr-right');show('dash');if(leagueStatus==='predraft'||leagueStatus==='drafting'){safeRender(renderPredraft,'Pre-draft');safeRender(renderPredraftActivity,'Offseason Activity');document.getElementById('season-content').classList.remove('hidden');['sec-standings','sec-playoffs','sec-luck','sec-eff','sec-waiver','sec-activity','sec-elim'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));safeRender(renderSnap,'Snapshot');const rostered=S.rosters.some(r=>(r.players||[]).length);if(rostered){safeRender(renderAge,'Roster Age');safeRender(renderMgr,'Managers');}else{['sec-age','sec-managers'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));}safeRender(renderInsights,'Pulse');document.getElementById('predraft-wrap').classList.remove('hidden');}else{document.getElementById('predraft-wrap').classList.add('hidden');document.getElementById('predraft-wrap').innerHTML='';document.getElementById('season-content').classList.remove('hidden');['sec-standings','sec-activity','sec-age','sec-managers'].forEach(id=>document.getElementById(id)?.classList.remove('hidden'));failedSections=[];safeRender(renderSnap,'Snapshot');safeRender(renderStandingsSection,'Standings');safeRender(renderPlayoffOdds,'Playoff Odds');safeRender(renderLuck,'Luck');safeRender(renderEfficiency,'Efficiency');safeRender(renderWaivers,'Waivers');safeRender(renderAge,'Roster Age');safeRender(renderTx,'Activity');safeRender(renderMgr,'Managers');safeRender(renderInsights,'Pulse');}layoutTabs();syncTabVisibility();switchTab('season');}
 function renderPredraft(){const l=S.league;const s=l.settings||{};const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const typeDesc={chopped:'Lowest score each week gets chopped. Last team standing wins.',dynasty:'Keep your roster year to year. Build for the long haul.',keeper:'Carry select players into next season.',redraft:'Fresh draft every year. Win it this season.'}[leagueType];document.getElementById('predraft-wrap').innerHTML=`<div class="predraft-panel"><div class="predraft-icon">${leagueType==='chopped'?'🪓':'📋'}</div><h3>${leagueStatus==='drafting'?'Draft in progress':'Draft hasn\'t happened yet'}</h3><p>${l.name} is a <strong>${typeLabel(leagueType)}</strong> league. ${typeDesc} Standings, rosters, and activity will populate here once the draft completes and games are played.</p><div class="predraft-meta"><div class="predraft-stat"><div class="pv">${l.total_rosters}</div><div class="pl">Teams</div></div><div class="predraft-stat"><div class="pv">${scoring}</div><div class="pl">Scoring</div></div><div class="predraft-stat"><div class="pv">${s.draft_rounds||'?'}</div><div class="pl">Rounds</div></div><div class="predraft-stat"><div class="pv">${l.season}</div><div class="pl">Season</div></div></div><p style="font-size:.8rem;color:var(--tm);margin-top:16px">💡 Past seasons are already available — check the <strong>History</strong> tab to see last year's results.</p></div>`;}
 function renderPredraftActivity(){
   const txs=(S.transactions||[]).filter(t=>t.status==='complete').sort((a,b)=>b.created-a.created);
@@ -1997,6 +2055,176 @@ function renderPredraftActivity(){
 function phaseLabel(){const t=S.seasonType||'regular';if(t==='pre')return'Preseason';if(t==='off')return'Offseason';if(t==='post')return'Playoffs';return'Week '+S.week;}
 function phaseSubLabel(){const t=S.seasonType||'regular';return(t==='pre'||t==='off')?'NFL Status':'Current Week';}
 function renderSnap(){const l=S.league,rp=l.roster_positions||[];const isSF=rp.includes('SF')||rp.filter(p=>p==='QB').length>1;const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const te=detectTEPremium(l);const teStr=te==='plusplus'?' · TE++':te==='plus'?' · TE+':'';const fmt=`${isSF?'SF':'1QB'} · ${scoring}${teStr}`;const stats=[{l:'Teams',v:l.total_rosters},{l:phaseSubLabel(),v:phaseLabel()},{l:'Format',v:fmt}];if(leagueType==='chopped'){const alive=S.rosters.filter(r=>!isEliminated(r)).length;stats.push({l:'Still Alive',v:alive+' / '+l.total_rosters});stats.push({l:'Chopped',v:(l.total_rosters-alive)});}else{stats.push({l:'Playoff Spots',v:l.settings?.playoff_teams||'?'});stats.push({l:'Season',v:l.season});}document.getElementById('snap').innerHTML=stats.map(s=>`<div class="sc"><div class="sv" style="font-size:${s.l==='Format'?'.88rem':'1.5rem'}">${s.v}</div><div class="sl">${s.l}</div></div>`).join('');}
+// ══════════ Playoff odds & scenarios ══════════
+// Sleeper returns matchup PAIRINGS for unplayed weeks (points 0), so the remaining
+// schedule is known exactly. What isn't known is how teams will score, so only that
+// part is simulated: each team's weekly mean and spread come from weeks already played.
+// The status tags are NOT simulated. They're exact wins-and-losses arithmetic, so a
+// "Clinched" tag is a fact while the percentage beside it is a model.
+const PO_RUNS=10000;
+function regSeasonWeeks(){
+  const pws=S.league?.settings?.playoff_week_start;
+  return (pws&&pws>1)?pws-1:14;
+}
+function maxDecidedWeek(){
+  return Math.max(0,...S.rosters.map(r=>decidedGames(r)));
+}
+function teamScoreStats(){
+  // Only finished weeks feed the distribution. The live week is mid-flight, so its
+  // partial points would drag every mean down if counted as a game.
+  const out={},all=[],done=maxDecidedWeek();
+  S.rosters.forEach(r=>{
+    const pts=[];
+    for(let w=1;w<=done;w++){
+      const m=S.matchups[w]?.find(x=>x.roster_id===r.roster_id);
+      if(m&&typeof m.points==='number'&&m.points>0){pts.push(m.points);all.push(m.points);}
+    }
+    out[r.roster_id]={pts};
+  });
+  const gMean=all.length?all.reduce((a,b)=>a+b,0)/all.length:100;
+  const gSd=all.length>1?Math.sqrt(all.reduce((a,b)=>a+(b-gMean)*(b-gMean),0)/(all.length-1)):20;
+  S.rosters.forEach(r=>{
+    const o=out[r.roster_id],p=o.pts,n=p.length;
+    const raw=n?p.reduce((a,b)=>a+b,0)/n:gMean;
+    // A three-game average is not a team's true level, so pull it toward the league
+    // mean. Weight shifts to the team as its sample grows (half-weight at 4 games,
+    // three-quarters at 12). Without this a 3-0 start reads as a certainty.
+    const km=n/(n+4);
+    o.mean=km*raw+(1-km)*gMean;
+    const own=n>1?Math.sqrt(p.reduce((a,b)=>a+(b-raw)*(b-raw),0)/(n-1)):gSd;
+    const k=Math.min(1,n/8);
+    const blend=k*own+(1-k)*gSd;
+    // Uncertainty about where a team really sits is itself a source of spread, so the
+    // standard error of its mean is folded in rather than assumed away.
+    const se=n?blend/Math.sqrt(n):gSd;
+    o.sd=Math.max(6,Math.sqrt(blend*blend+se*se));
+  });
+  return out;
+}
+function remainingSchedule(){
+  // Every week from the first undecided one through the last regular-season week.
+  // Weeks up to S.week are already in memory; later ones were fetched at load.
+  const out=[],last=regSeasonWeeks();
+  for(let w=maxDecidedWeek()+1;w<=last;w++){
+    const ms=S.matchups[w]||(S.futureMatchups||{})[w];
+    if(!ms||!ms.length)continue;
+    const by={};
+    ms.forEach(m=>{if(m.matchup_id==null)return;(by[m.matchup_id]=by[m.matchup_id]||[]).push(m.roster_id);});
+    const games=Object.values(by).filter(p=>p.length===2);
+    if(games.length)out.push({week:w,games});
+  }
+  return out;
+}
+let gaussSpare=null;
+function gauss(){
+  if(gaussSpare!=null){const v=gaussSpare;gaussSpare=null;return v;}
+  let u,v,s;
+  do{u=Math.random()*2-1;v=Math.random()*2-1;s=u*u+v*v;}while(s===0||s>=1);
+  const f=Math.sqrt(-2*Math.log(s)/s);
+  gaussSpare=v*f;return u*f;
+}
+function simulatePlayoffs(){
+  const spots=S.league?.settings?.playoff_teams||6;
+  const sched=remainingSchedule(),stats=teamScoreStats();
+  const ids=S.rosters.map(r=>r.roster_id),n=ids.length;
+  const idx={};ids.forEach((id,i)=>idx[id]=i);
+  const bw=new Float64Array(n),bp=new Float64Array(n),mean=new Float64Array(n),sd=new Float64Array(n);
+  S.rosters.forEach(r=>{
+    const i=idx[r.roster_id];
+    bw[i]=(r.settings?.wins||0)+(r.settings?.ties||0)*0.5;
+    bp[i]=(r.settings?.fpts||0)+(r.settings?.fpts_decimal||0)/100;
+    mean[i]=stats[r.roster_id].mean;sd[i]=stats[r.roster_id].sd;
+  });
+  const made=new Float64Array(n),seedSum=new Float64Array(n);
+  const W=new Float64Array(n),P=new Float64Array(n);
+  const arr=new Array(n);
+  // Pairs are resolved to array indices once, outside the run loop.
+  const flat=[];
+  sched.forEach(wk=>wk.games.forEach(g=>{
+    const a=idx[g[0]],b=idx[g[1]];
+    if(a!=null&&b!=null)flat.push(a,b);
+  }));
+  for(let run=0;run<PO_RUNS;run++){
+    W.set(bw);P.set(bp);
+    for(let k=0;k<flat.length;k+=2){
+      const a=flat[k],b=flat[k+1];
+      const sa=mean[a]+sd[a]*gauss(),sb=mean[b]+sd[b]*gauss();
+      P[a]+=sa;P[b]+=sb;
+      if(sa>sb)W[a]++;else if(sb>sa)W[b]++;else{W[a]+=0.5;W[b]+=0.5;}
+    }
+    for(let i=0;i<n;i++)arr[i]=i;
+    // Wins, then points for. Sleeper doesn't expose which tiebreaker a league uses,
+    // so this is stated on screen rather than guessed silently.
+    arr.sort((x,y)=>(W[y]-W[x])||(P[y]-P[x]));
+    for(let s=0;s<n;s++){const i=arr[s];seedSum[i]+=s+1;if(s<spots)made[i]++;}
+  }
+  const res={};
+  ids.forEach((id,i)=>{res[id]={odds:made[i]/PO_RUNS*100,avgSeed:seedSum[i]/PO_RUNS};});
+  return{res,spots,sched,weeks:sched.length,games:flat.length/2};
+}
+function playoffStatuses(){
+  // Pure arithmetic, no simulation. A team is only called clinched or eliminated when
+  // no sequence of remaining results could change it. Ties count as "could", because
+  // the tiebreaker is unknown.
+  const spots=S.league?.settings?.playoff_teams||6,last=regSeasonWeeks(),out={};
+  const info=S.rosters.map(r=>{
+    const w=(r.settings?.wins||0)+(r.settings?.ties||0)*0.5;
+    const left=Math.max(0,last-decidedGames(r));
+    return{id:r.roster_id,w,left,max:w+left};
+  });
+  info.forEach(t=>{
+    const threats=info.filter(o=>o.id!==t.id&&o.max>=t.w).length;
+    const ahead=info.filter(o=>o.id!==t.id&&o.w>t.max).length;
+    const aheadIfLoss=info.filter(o=>o.id!==t.id&&o.w>t.max-1).length;
+    let tag;
+    if(ahead>=spots)tag='Eliminated';
+    else if(threats<spots)tag='Clinched';
+    else if(t.left>0&&aheadIfLoss>=spots)tag='Must win';
+    else tag='In the hunt';
+    out[t.id]={tag,left:t.left};
+  });
+  return out;
+}
+const PO_TAG_CLS={'Clinched':'po-clinch','Eliminated':'po-elim','Must win':'po-must','In the hunt':'po-hunt'};
+function renderPlayoffOdds(){
+  const sec=document.getElementById('sec-playoffs'),wrap=document.getElementById('playoff-wrap');
+  if(!sec||!wrap)return;
+  S.playoffSim=null;
+  const hide=()=>{sec.classList.add('hidden');wrap.innerHTML='';};
+  // Only meaningful between the first undecided week and the end of the regular
+  // season. Chopped leagues have no bracket to race toward.
+  if(leagueType==='chopped'||S.week<1)return hide();
+  if(maxDecidedWeek()<2)return hide();
+  if(!remainingSchedule().length)return hide();
+  let sim,st;
+  try{sim=simulatePlayoffs();st=playoffStatuses();}catch(e){return hide();}
+  if(!sim.weeks)return hide();
+  S.playoffSim=sim;
+  sec.classList.remove('hidden');
+  const rows=[...S.rosters].map(r=>({r,o:sim.res[r.roster_id]?.odds??0,s:st[r.roster_id]||{}}))
+    .sort((a,b)=>b.o-a.o||((b.r.settings?.wins||0)-(a.r.settings?.wins||0)))
+    .map((x,i)=>{
+      const w=x.r.settings?.wins||0,l=x.r.settings?.losses||0;
+      const pct=Math.round(x.o);
+      const txt=x.o>=99.5&&x.o<100?'>99%':x.o<=0.5&&x.o>0?'<1%':pct+'%';
+      const col=x.o>=75?'var(--grn)':x.o>=25?'var(--ylw)':'var(--red)';
+      const tag=x.s.tag||'In the hunt';
+      return `<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td>${mgrCell(x.r,26)}</td>`+
+        `<td style="color:var(--ts)">${w}-${l}</td>`+
+        `<td><div class="po-bar"><div class="po-fill" style="width:${Math.max(2,Math.min(100,x.o))}%;background:${col}"></div></div><span class="po-pct">${txt}</span></td>`+
+        `<td><span class="po-tag ${PO_TAG_CLS[tag]}">${tag}</span></td>`+
+        `<td>${(sim.res[x.r.roster_id]?.avgSeed||0).toFixed(1)}</td></tr>`;
+    }).join('');
+  const divCount=S.league?.settings?.divisions||0;
+  const divNote=divCount>1?` This league has ${divCount} divisions, and Sleeper doesn't say whether winning one earns an automatic bid, so the model seeds the top ${sim.spots} overall.`:'';
+  wrap.innerHTML=`<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>🎲</span><div>`+
+    `<strong>${sim.weeks} week${sim.weeks!==1?'s':''} left, ${sim.games} games to play.</strong> `+
+    `Odds come from ${PO_RUNS.toLocaleString()} simulated seasons, drawing each team's weekly score from its scoring so far. Early in the year a team's average is pulled toward the league's, because a hot three weeks isn't proof yet. `+
+    `Ties are broken on wins, then points for.${divNote} `+
+    `The status tags aren't simulated: they're exact, so "Clinched" and "Eliminated" hold no matter how the rest falls.`+
+    `</div></div>`+
+    `<div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st st-keep"><thead><tr><th>#</th><th>Username</th><th>W-L</th><th>Odds</th><th>Status</th><th>Avg Seed</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
 function renderStandingsSection(){const titleEl=document.getElementById('standings-title');const ageTitle=document.getElementById('age-title');const healthLabel=(leagueType==='dynasty'||leagueType==='keeper')?'Roster Age & Dynasty Health':'Roster Age';if(leagueType==='chopped'){titleEl.textContent='Survival Standings';ageTitle.textContent='Roster Age';renderChoppedStandings();renderEliminated();document.getElementById('elim-sec').classList.remove('hidden');}else{titleEl.textContent='Standings & Playoff Picture';ageTitle.textContent=healthLabel;renderH2HStandings();document.getElementById('elim-sec').classList.add('hidden');}}
 function getStreak(r){let n=0,t=null;// Start from the last DECIDED week. S.week is the live one, and a team that is ahead
 // mid-game would otherwise be credited with a win that hasn't happened.

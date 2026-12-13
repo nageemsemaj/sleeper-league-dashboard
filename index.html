@@ -496,6 +496,9 @@ header h1{font-size:1.05rem}
         <div class="card"><div class="elim-grid" id="elim-grid"></div></div>
       </div>
       <div class="sec hidden" id="sec-luck" data-sec="Luck"><h2 class="stitle">All-Play &amp; Luck</h2><div id="luck-wrap"></div></div>
+      <div class="sec hidden" id="sec-eff" data-sec="Efficiency"><h2 class="stitle">Lineup Efficiency</h2><div id="eff-wrap"></div></div>
+      <div class="sec hidden" id="sec-waiver" data-sec="Waivers"><h2 class="stitle">Waiver Spending</h2><div id="waiver-wrap"></div></div>
+      <div class="sec hidden" id="sec-picks" data-sec="Pick Inventory"><h2 class="stitle">Future Pick Inventory</h2><div id="picks-wrap"></div></div>
       <div class="sec" id="sec-age" data-sec="Roster Age"><h2 class="stitle" id="age-title">Roster Age &amp; Dynasty Health</h2>
         <div class="card">
           <div class="aleg"><div class="ali"><div class="ald" style="background:var(--grn)"></div>Contending (avg &lt;26)</div><div class="ali"><div class="ald" style="background:var(--ylw)"></div>Aging Core (26–28)</div><div class="ali"><div class="ald" style="background:var(--blu)"></div>Rebuilding (&gt;28)</div></div>
@@ -610,6 +613,7 @@ let valueSource='fallback';
 let leagueType='redraft';
 let leagueStatus='inseason';
 let draftSlotsBySeason={};
+let tradedPicks=[];
 
 function detectLeagueType(league){const s=league?.settings||{};if(s.type===3||s.last_chopped_leg!=null)return'chopped';if(s.type===2)return'dynasty';if(s.type===1)return'keeper';return'redraft';}
 function getLeagueStatus(league){const st=league?.status||'';if(st==='pre_draft')return'predraft';if(st==='drafting')return'drafting';if(st==='complete')return'complete';return'inseason';}
@@ -797,6 +801,7 @@ async function loadDash(id){
     S.transactions=txrs.flat();
     lbl('Loading players...');await loadPlayers();
     lbl('Loading trade values...');await loadValues();
+    await loadTradedPicks();
     saveLeague(id,league?.name,leagueType);
     renderDash();
   }catch(e){hideLoad();setErr('Failed: '+(e.message||'Unknown error'));show('entry');}
@@ -830,6 +835,203 @@ async function loadHistory(){
   // where trading is off, never loaded it at all). Cached, so this is free on repeat.
   try{document.getElementById('hist-lbl').textContent='Loading drafts...';await loadDraftSlots(H.chain);}catch(e){}
   histLoaded=true;hide('hist-loading');renderHistory();show('hist-content');buildSecNav();
+}
+
+// ══════════ Lineup efficiency ══════════
+// Sleeper's matchup payload already carries players_points for every player on the
+// roster that week, not just starters. Nothing used it. Comparing the lineup actually
+// started against the best legal lineup gives "points left on the bench".
+// Luck (above) is the schedule doing things to you; this is you doing it to yourself.
+const FLEX_ELIGIBLE={
+  FLEX:['RB','WR','TE'],
+  WRRB_FLEX:['RB','WR'],
+  WRRB:['RB','WR'],
+  REC_FLEX:['WR','TE'],
+  SUPER_FLEX:['QB','RB','WR','TE'],
+  SUPERFLEX:['QB','RB','WR','TE'],
+  SF:['QB','RB','WR','TE'],
+  IDP_FLEX:['DL','LB','DB']
+};
+const NON_SLOTS=['BN','IR','TAXI'];
+function slotEligible(slot){
+  if(FLEX_ELIGIBLE[slot])return FLEX_ELIGIBLE[slot];
+  return [slot];
+}
+// Greedy, most-restrictive-slot-first. Specific positions fill before 2-way flexes,
+// then 3-way, then superflex, so a flex can never steal a player a strict slot needed.
+function bestLineup(playerIds,pointsMap,rosterPositions){
+  const slots=(rosterPositions||[]).filter(p=>!NON_SLOTS.includes(p));
+  if(!slots.length)return null;
+  const pool=playerIds.map(pid=>({pid,pos:S.players[pid]?.position||'',pts:pointsMap[pid]??0}))
+                      .filter(p=>p.pos);
+  const ordered=slots.map((slot,i)=>({slot,i,elig:slotEligible(slot)}))
+                     .sort((a,b)=>a.elig.length-b.elig.length||a.i-b.i);
+  const used=new Set();
+  let total=0;const chosen=[];
+  ordered.forEach(sl=>{
+    let best=null;
+    pool.forEach(p=>{
+      if(used.has(p.pid))return;
+      if(!sl.elig.includes(p.pos))return;
+      if(!best||p.pts>best.pts)best=p;
+    });
+    if(best){used.add(best.pid);total+=best.pts;chosen.push({slot:sl.slot,...best});}
+  });
+  return{total,chosen,used};
+}
+function computeEfficiency(){
+  const rp=S.league?.roster_positions||[];
+  const out={};
+  S.rosters.forEach(r=>{out[r.roster_id]={rid:r.roster_id,actual:0,optimal:0,weeks:0,worst:null};});
+  for(let w=1;w<=S.week;w++){
+    const wm=S.matchups[w];
+    if(!wm||!wm.length)continue;
+    wm.forEach(m=>{
+      if(!m||m.roster_id==null)return;
+      const rec=out[m.roster_id];if(!rec)return;
+      const pts=m.players_points;
+      if(!pts||!Object.keys(pts).length)return;
+      const roster=m.players&&m.players.length?m.players:Object.keys(pts);
+      const starters=(m.starters||[]).filter(p=>p&&p!=='0');
+      if(!starters.length)return;
+      const actual=starters.reduce((s,pid)=>s+(pts[pid]??0),0);
+      if(actual<=0)return;                     // week not played yet
+      const best=bestLineup(roster,pts,rp);
+      if(!best||best.total<=0)return;
+      const opt=Math.max(best.total,actual);   // never report a "loss" below what was scored
+      rec.actual+=actual;rec.optimal+=opt;rec.weeks++;
+      const lost=opt-actual;
+      if(lost>0&&(!rec.worst||lost>rec.worst.lost))rec.worst={week:w,lost,actual,opt};
+    });
+  }
+  Object.values(out).forEach(r=>{r.eff=r.optimal>0?r.actual/r.optimal:0;r.lost=r.optimal-r.actual;});
+  return out;
+}
+function renderEfficiency(){
+  const sec=document.getElementById('sec-eff'),wrap=document.getElementById('eff-wrap');
+  if(!sec||!wrap)return;
+  if(S.week<1){sec.classList.add('hidden');wrap.innerHTML='';return;}
+  const data=computeEfficiency();
+  const rows=Object.values(data).filter(r=>r.weeks>0&&r.optimal>0);
+  if(rows.length<2){sec.classList.add('hidden');wrap.innerHTML='';return;}
+  sec.classList.remove('hidden');
+  rows.sort((a,b)=>b.eff-a.eff);
+  const nameOf=rid=>{const r=S.rosters.find(x=>x.roster_id===rid);return r?dn(r):'Team '+rid;};
+  const worst=rows.reduce((acc,r)=>(r.worst&&(!acc||r.worst.lost>acc.worst.lost))?r:acc,null);
+  const body=rows.map((r,i)=>{
+    const cls=r.eff>=0.95?'luck-hot':r.eff<0.85?'luck-cold':'luck-even';
+    return`<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td style="font-weight:600">${nameOf(r.rid)}</td><td>${r.actual.toFixed(1)}</td><td>${r.optimal.toFixed(1)}</td><td class="${cls}">${(r.eff*100).toFixed(1)}%</td><td class="luck-cold">${r.lost.toFixed(1)}</td></tr>`;
+  }).join('');
+  const callout=worst&&worst.worst?`<div class="luck-callouts"><div class="luck-card"><div class="luck-card-label">Costliest week</div><div class="luck-card-name">${nameOf(worst.rid)} · Week ${worst.worst.week}</div><div class="luck-card-sub">Started ${worst.worst.actual.toFixed(1)} of a possible ${worst.worst.opt.toFixed(1)} · <span class="luck-cold">-${worst.worst.lost.toFixed(1)}</span></div></div></div>`:'';
+  wrap.innerHTML=`${callout}<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>🪑</span><div><strong>Max PF</strong> is what you'd have scored starting the perfect lineup every week. <strong>Efficiency</strong> is how close you got. The gap is points left on your bench, and unlike luck, it's entirely yours.</div></div><div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st"><thead><tr><th>#</th><th>Manager</th><th>PF</th><th>Max PF</th><th>Eff</th><th>Left on Bench</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+// ══════════ Waiver / FAAB spending ══════════
+// Every waiver claim of the season is already loaded (all 18 legs). Each carries its
+// winning bid, and we already value players, so dollars-per-value is free to compute.
+function renderWaivers(){
+  const sec=document.getElementById('sec-waiver'),wrap=document.getElementById('waiver-wrap');
+  if(!sec||!wrap)return;
+  const budget=S.league?.settings?.waiver_budget||0;
+  const claims=(S.transactions||[]).filter(t=>t.status==='complete'&&t.type==='waiver'&&t.settings&&typeof t.settings.waiver_bid==='number');
+  if(!budget||!claims.length){sec.classList.add('hidden');wrap.innerHTML='';return;}
+  sec.classList.remove('hidden');
+  const nameOf=rid=>{const r=S.rosters.find(x=>x.roster_id===rid);return r?dn(r):'Team '+rid;};
+  const byTeam={};
+  S.rosters.forEach(r=>{byTeam[r.roster_id]={rid:r.roster_id,spent:0,n:0,best:null,worst:null};});
+  const buys=[];
+  claims.forEach(t=>{
+    const bid=t.settings.waiver_bid||0;
+    const pid=Object.keys(t.adds||{})[0];
+    const rid=pid?t.adds[pid]:null;
+    if(rid==null||!byTeam[rid])return;
+    byTeam[rid].spent+=bid;byTeam[rid].n++;
+    const val=pid?getPlayerValueById(pid):0;
+    const name=S.players[pid]?.full_name||pid;
+    const entry={rid,bid,pid,name,val,ratio:bid>0?val/bid:val};
+    buys.push(entry);
+    if(bid>0){
+      if(!byTeam[rid].best||entry.ratio>byTeam[rid].best.ratio)byTeam[rid].best=entry;
+    }
+  });
+  const teams=Object.values(byTeam).filter(t=>t.n>0).sort((a,b)=>b.spent-a.spent);
+  if(!teams.length){sec.classList.add('hidden');wrap.innerHTML='';return;}
+  const paid=buys.filter(b=>b.bid>0&&b.val>0);
+  const topBuy=[...paid].sort((a,b)=>b.ratio-a.ratio)[0];
+  const topBid=[...buys].sort((a,b)=>b.bid-a.bid)[0];
+  const cards=[];
+  if(topBid&&topBid.bid>0)cards.push(`<div class="luck-card"><div class="luck-card-label">Biggest bid</div><div class="luck-card-name">$${topBid.bid} · ${topBid.name}</div><div class="luck-card-sub">${nameOf(topBid.rid)}</div></div>`);
+  if(topBuy)cards.push(`<div class="luck-card"><div class="luck-card-label">Best value</div><div class="luck-card-name">${topBuy.name}</div><div class="luck-card-sub">${nameOf(topBuy.rid)} · $${topBuy.bid} for ${topBuy.val.toLocaleString()} value</div></div>`);
+  const body=teams.map((t,i)=>{
+    const left=Math.max(0,budget-t.spent);
+    const pct=budget?Math.round((t.spent/budget)*100):0;
+    return`<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td style="font-weight:600">${nameOf(t.rid)}</td><td>$${t.spent}</td><td>$${left}</td><td>${pct}%</td><td>${t.n}</td><td style="color:var(--ts)">${t.best?t.best.name:'—'}</td></tr>`;
+  }).join('');
+  wrap.innerHTML=`${cards.length?`<div class="luck-callouts">${cards.join('')}</div>`:''}<div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st"><thead><tr><th>#</th><th>Manager</th><th>Spent</th><th>Left</th><th>Used</th><th>Claims</th><th>Best Buy</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+// ══════════ Future pick inventory ══════════
+// /league/{id}/traded_picks lists every future pick that has changed hands. Each roster
+// starts owning its own pick in every round, and these entries override that. Until now
+// picks were only visible when they showed up inside a trade.
+async function loadTradedPicks(){
+  tradedPicks=[];
+  if(!S.leagueId)return;
+  try{const tp=await api('/league/'+S.leagueId+'/traded_picks');tradedPicks=Array.isArray(tp)?tp:[];}catch(e){tradedPicks=[];}
+}
+function pickInventory(){
+  const rounds=S.league?.settings?.draft_rounds||0;
+  if(!rounds)return null;
+  // Future seasons only: the current season's picks are spent once its draft has run.
+  const seasons=[];
+  const startYear=(leagueStatus==='predraft'||leagueStatus==='drafting')?CUR_YEAR:CUR_YEAR+1;
+  for(let y=startYear;y<startYear+3;y++)seasons.push(String(y));
+  const inv={};
+  S.rosters.forEach(r=>{inv[r.roster_id]={};seasons.forEach(y=>{inv[r.roster_id][y]=[];});});
+  // baseline: everyone owns their own pick in every round
+  S.rosters.forEach(r=>{seasons.forEach(y=>{for(let rd=1;rd<=rounds;rd++)inv[r.roster_id][y].push({rd,from:r.roster_id});});});
+  // apply trades
+  (tradedPicks||[]).forEach(tp=>{
+    const y=String(tp.season);
+    if(!seasons.includes(y))return;
+    const orig=tp.roster_id,now=tp.owner_id,rd=tp.round;
+    if(orig==null||now==null||rd==null)return;
+    Object.keys(inv).forEach(rid=>{
+      const arr=inv[rid][y];if(!arr)return;
+      const idx=arr.findIndex(p=>p.rd===rd&&p.from===orig);
+      if(idx>=0&&String(rid)!==String(now))arr.splice(idx,1);
+    });
+    if(inv[now]&&inv[now][y]&&!inv[now][y].some(p=>p.rd===rd&&p.from===orig))inv[now][y].push({rd,from:orig});
+  });
+  return{seasons,rounds,inv};
+}
+function renderPicks(){
+  const sec=document.getElementById('sec-picks'),wrap=document.getElementById('picks-wrap');
+  if(!sec||!wrap)return;
+  // Only dynasty and keeper leagues carry picks across seasons.
+  if(leagueType!=='dynasty'&&leagueType!=='keeper'){sec.classList.add('hidden');wrap.innerHTML='';return;}
+  const data=pickInventory();
+  if(!data||!tradedPicks.length){sec.classList.add('hidden');wrap.innerHTML='';return;}
+  sec.classList.remove('hidden');
+  const{seasons,rounds,inv}=data;
+  const nameOf=rid=>{const r=S.rosters.find(x=>String(x.roster_id)===String(rid));return r?dn(r):'Team '+rid;};
+  const baseline=rounds;
+  const rows=S.rosters.map(r=>{
+    const rid=r.roster_id;
+    const cells=seasons.map(y=>{
+      const arr=inv[rid]?.[y]||[];
+      const n=arr.length;
+      const diff=n-baseline;
+      const firsts=arr.filter(p=>p.rd===1).length;
+      const cls=diff>0?'luck-hot':diff<0?'luck-cold':'luck-even';
+      return`<td><span class="${cls}" style="font-weight:700">${n}</span><div class="seed-sub">${firsts} 1st${firsts===1?'':'s'}</div></td>`;
+    }).join('');
+    const total=seasons.reduce((s,y)=>s+(inv[rid]?.[y]||[]).length,0);
+    const net=total-baseline*seasons.length;
+    const ncls=net>0?'luck-hot':net<0?'luck-cold':'luck-even';
+    return{rid,total,net,html:`<tr><td style="font-weight:600">${nameOf(rid)}</td>${cells}<td class="${ncls}" style="font-weight:700">${net>0?'+':''}${net}</td></tr>`};
+  }).sort((a,b)=>b.net-a.net||b.total-a.total);
+  wrap.innerHTML=`<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>🎟️</span><div>Future picks each manager controls right now, after every trade. Baseline is ${baseline} per season, so <span class="luck-hot">green</span> means they've accumulated and <span class="luck-cold">red</span> means they've dealt them away.</div></div><div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st"><thead><tr><th>Manager</th>${seasons.map(y=>`<th>${y}</th>`).join('')}<th>Net</th></tr></thead><tbody>${rows.map(r=>r.html).join('')}</tbody></table></div>`;
 }
 
 // ══════════ All-play, expected wins, luck ══════════
@@ -1128,7 +1330,7 @@ function renderManagerProfiles(trades){const profiles={};S.rosters.forEach(r=>{c
 function switchTab(t){['season','history','trades'].forEach(tab=>{document.getElementById(`tab-${tab}`).classList.toggle('active',t===tab);document.getElementById(`pane-${tab}`).classList.toggle('hidden',t!==tab);});_activeSecId=null;_jumpUntil=0;window.scrollTo({top:0});if(t==='history'&&!histLoaded)loadHistory();if(t==='trades'){if(!tradesEnabled(S.league)){document.getElementById('trades-disabled').classList.remove('hidden');document.getElementById('trades-content').classList.add('hidden');buildSecNav();return;}document.getElementById('trades-disabled').classList.add('hidden');document.getElementById('trades-content').classList.remove('hidden');if(!histLoaded)loadHistory().then(()=>initTradeTab());else initTradeTab();}buildSecNav();}
 function switchMTab(t){document.getElementById('mtab-roster').classList.toggle('active',t==='roster');document.getElementById('mtab-history').classList.toggle('active',t==='history');document.getElementById('mb-roster').classList.toggle('hidden',t!=='roster');document.getElementById('mb-history').classList.toggle('hidden',t!=='history');}
 
-function renderDash(){hideLoad();renderLeagueFormatRow();document.getElementById('league-name-hdr').textContent=S.league?.name||'';const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent=typeLabel(leagueType);lth.className='league-type-hdr lth-'+leagueType;}show('hdr-right');show('dash');if(leagueStatus==='predraft'||leagueStatus==='drafting'){renderPredraft();renderPredraftActivity();document.getElementById('season-content').classList.add('hidden');document.getElementById('predraft-wrap').classList.remove('hidden');}else{document.getElementById('predraft-wrap').classList.add('hidden');document.getElementById('predraft-wrap').innerHTML='';document.getElementById('season-content').classList.remove('hidden');renderSnap();renderStandingsSection();renderLuck();renderAge();renderTx();renderMgr();}switchTab('season');}
+function renderDash(){hideLoad();renderLeagueFormatRow();document.getElementById('league-name-hdr').textContent=S.league?.name||'';const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent=typeLabel(leagueType);lth.className='league-type-hdr lth-'+leagueType;}show('hdr-right');show('dash');if(leagueStatus==='predraft'||leagueStatus==='drafting'){renderPredraft();renderPredraftActivity();document.getElementById('season-content').classList.add('hidden');document.getElementById('predraft-wrap').classList.remove('hidden');}else{document.getElementById('predraft-wrap').classList.add('hidden');document.getElementById('predraft-wrap').innerHTML='';document.getElementById('season-content').classList.remove('hidden');renderSnap();renderStandingsSection();renderLuck();renderEfficiency();renderWaivers();renderPicks();renderAge();renderTx();renderMgr();}switchTab('season');}
 function renderPredraft(){const l=S.league;const s=l.settings||{};const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const typeDesc={chopped:'Lowest score each week gets chopped. Last team standing wins.',dynasty:'Keep your roster year to year. Build for the long haul.',keeper:'Carry select players into next season.',redraft:'Fresh draft every year. Win it this season.'}[leagueType];document.getElementById('predraft-wrap').innerHTML=`<div class="predraft-panel"><div class="predraft-icon">${leagueType==='chopped'?'🪓':'📋'}</div><h3>${leagueStatus==='drafting'?'Draft in progress':'Draft hasn\'t happened yet'}</h3><p>${l.name} is a <strong>${typeLabel(leagueType)}</strong> league. ${typeDesc} Standings, rosters, and activity will populate here once the draft completes and games are played.</p><div class="predraft-meta"><div class="predraft-stat"><div class="pv">${l.total_rosters}</div><div class="pl">Teams</div></div><div class="predraft-stat"><div class="pv">${scoring}</div><div class="pl">Scoring</div></div><div class="predraft-stat"><div class="pv">${s.draft_rounds||'?'}</div><div class="pl">Rounds</div></div><div class="predraft-stat"><div class="pv">${l.season}</div><div class="pl">Season</div></div></div><p style="font-size:.8rem;color:var(--tm);margin-top:16px">💡 Past seasons are already available — check the <strong>History</strong> tab to see last year's results.</p></div>`;}
 function renderPredraftActivity(){
   const txs=(S.transactions||[]).filter(t=>t.status==='complete').sort((a,b)=>b.created-a.created);
@@ -1353,7 +1555,7 @@ function onScroll(){
 window.addEventListener('scroll',onScroll,{passive:true});
 window.addEventListener('resize',()=>{clearTimeout(_resizeTimer);_resizeTimer=setTimeout(buildSecNav,180);},{passive:true});
 
-function resetToEntry(){const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent='';lth.className='league-type-hdr';}if(ageChart){ageChart.destroy();ageChart=null;}if(txChart){txChart.destroy();txChart=null;}if(histChart){histChart.destroy();histChart=null;}hide('dash');hide('picker');hideLoad();hide('hdr-right');clearErr();show('entry');renderSaved();maybeShowInstallHint();document.getElementById('secnav')?.classList.add('hidden');document.getElementById('to-top')?.classList.remove('show');histLoaded=false;H={};currentNames={};allHistTrades=[];evalAssetsA=[];evalAssetsB=[];draftSlotsBySeason={};sfFormat='sf';tePremium='off';leagueType='redraft';leagueStatus='inseason';S={...S,leagueId:null,league:null,rosters:[],users:[],matchups:{},transactions:[],nflState:null,week:1};}
+function resetToEntry(){const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent='';lth.className='league-type-hdr';}if(ageChart){ageChart.destroy();ageChart=null;}if(txChart){txChart.destroy();txChart=null;}if(histChart){histChart.destroy();histChart=null;}hide('dash');hide('picker');hideLoad();hide('hdr-right');clearErr();show('entry');renderSaved();maybeShowInstallHint();document.getElementById('secnav')?.classList.add('hidden');document.getElementById('to-top')?.classList.remove('show');histLoaded=false;H={};currentNames={};allHistTrades=[];evalAssetsA=[];evalAssetsB=[];draftSlotsBySeason={};tradedPicks=[];sfFormat='sf';tePremium='off';leagueType='redraft';leagueStatus='inseason';S={...S,leagueId:null,league:null,rosters:[],users:[],matchups:{},transactions:[],nflState:null,week:1};}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModD();if(e.key==='Enter'&&!document.getElementById('entry').classList.contains('hidden')){const u=document.getElementById('ui').value.trim(),l=document.getElementById('li').value.trim();if(u)handleUser();else if(l)handleLeague();}});
 boot();
 </script>

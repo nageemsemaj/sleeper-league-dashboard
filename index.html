@@ -322,6 +322,14 @@ table.ht tr:hover td{background:var(--card-h)}
 .te-btn:hover{border-color:var(--acc);color:var(--acc)}
 .te-btn.active{background:var(--acc-g);border-color:var(--acc);color:var(--acc)}
 .champs-row{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:8px}
+.luck-callouts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px;margin-bottom:14px}
+.luck-card{background:var(--card);border:1px solid var(--brd);border-radius:var(--rad);padding:12px 15px}
+.luck-card-label{font-size:.64rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--tm)}
+.luck-card-name{font-weight:700;font-size:.92rem;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.luck-card-sub{font-size:.74rem;color:var(--tm);margin-top:3px}
+.luck-hot{color:#4ade80;font-weight:700}
+.luck-cold{color:#f87171;font-weight:700}
+.luck-even{color:var(--ts)}
 .season-picker{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--brd)}
 .season-picker::-webkit-scrollbar{display:none}
 .season-btn{background:var(--bg);border:1px solid var(--brd);border-radius:99px;color:var(--ts);cursor:pointer;font-size:.78rem;font-weight:700;padding:5px 13px;white-space:nowrap;flex-shrink:0;transition:all .15s}
@@ -487,6 +495,7 @@ header h1{font-size:1.05rem}
       <div class="sec hidden" id="elim-sec" data-sec="Eliminated"><h2 class="stitle">Eliminated Teams</h2>
         <div class="card"><div class="elim-grid" id="elim-grid"></div></div>
       </div>
+      <div class="sec hidden" id="sec-luck" data-sec="Luck"><h2 class="stitle">All-Play &amp; Luck</h2><div id="luck-wrap"></div></div>
       <div class="sec" id="sec-age" data-sec="Roster Age"><h2 class="stitle" id="age-title">Roster Age &amp; Dynasty Health</h2>
         <div class="card">
           <div class="aleg"><div class="ali"><div class="ald" style="background:var(--grn)"></div>Contending (avg &lt;26)</div><div class="ali"><div class="ald" style="background:var(--ylw)"></div>Aging Core (26–28)</div><div class="ali"><div class="ald" style="background:var(--blu)"></div>Rebuilding (&gt;28)</div></div>
@@ -823,6 +832,81 @@ async function loadHistory(){
   histLoaded=true;hide('hist-loading');renderHistory();show('hist-content');buildSecNav();
 }
 
+// ══════════ All-play, expected wins, luck ══════════
+// All-play: each week, you "play" every other team. Your all-play record is how many
+// teams you outscored. Expected wins is that same thing as a share of the league, summed
+// over the season. Luck is actual wins minus expected wins: a team can be 7-3 while only
+// deserving 4.8 wins, which means the schedule handed them three games they'd have lost
+// against an average opponent. Zero extra API calls, since every week's matchups are
+// already in memory from loadDash.
+function computeAllPlay(){
+  const out={};
+  S.rosters.forEach(r=>{out[r.roster_id]={rid:r.roster_id,apW:0,apL:0,apT:0,expW:0,weeks:0};});
+  for(let w=1;w<=S.week;w++){
+    const wm=S.matchups[w];
+    if(!wm||!wm.length)continue;
+    // Only teams that actually posted a score that week. A week nobody has played yet
+    // (all zeros) is skipped so it can't drag everyone's expected wins down.
+    const scored=wm.filter(m=>m&&m.roster_id!=null&&typeof m.points==='number');
+    if(scored.length<2)continue;
+    if(!scored.some(m=>m.points>0))continue;
+    const n=scored.length;
+    scored.forEach(me=>{
+      const rec=out[me.roster_id];
+      if(!rec)return;
+      let beat=0,tied=0;
+      scored.forEach(other=>{
+        if(other.roster_id===me.roster_id)return;
+        if(me.points>other.points)beat++;
+        else if(me.points===other.points)tied++;
+      });
+      rec.apW+=beat;
+      rec.apT+=tied;
+      rec.apL+=(n-1-beat-tied);
+      rec.expW+=(beat+tied*0.5)/(n-1);
+      rec.weeks++;
+    });
+  }
+  Object.values(out).forEach(r=>{
+    const games=r.apW+r.apL+r.apT;
+    r.apPct=games?(r.apW+r.apT*0.5)/games:0;
+    const roster=S.rosters.find(x=>x.roster_id===r.rid);
+    r.actualW=roster?.settings?.wins||0;
+    r.actualL=roster?.settings?.losses||0;
+    r.actualT=roster?.settings?.ties||0;
+    r.luck=r.actualW-r.expW;
+  });
+  return out;
+}
+function luckCls(v){return v>=0.75?'luck-hot':v<=-0.75?'luck-cold':'luck-even';}
+function renderLuck(){
+  const sec=document.getElementById('sec-luck');
+  const wrap=document.getElementById('luck-wrap');
+  if(!sec||!wrap)return;
+  // Chopped leagues rank by total points and have no W-L, so luck doesn't apply.
+  if(leagueType==='chopped'||S.week<1){sec.classList.add('hidden');wrap.innerHTML='';return;}
+  const data=computeAllPlay();
+  const rows=Object.values(data).filter(r=>r.weeks>0);
+  if(rows.length<2){sec.classList.add('hidden');wrap.innerHTML='';return;}
+  sec.classList.remove('hidden');
+  rows.sort((a,b)=>b.apPct-a.apPct||b.expW-a.expW);
+  const luckiest=[...rows].sort((a,b)=>b.luck-a.luck)[0];
+  const unluckiest=[...rows].sort((a,b)=>a.luck-b.luck)[0];
+  const nameOf=rid=>{const r=S.rosters.find(x=>x.roster_id===rid);return r?dn(r):'Team '+rid;};
+  const body=rows.map((r,i)=>{
+    const lk=r.luck;
+    const sign=lk>0?'+':'';
+    return`<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td style="font-weight:600">${nameOf(r.rid)}</td><td style="color:var(--ts)">${r.actualW}-${r.actualL}${r.actualT?'-'+r.actualT:''}</td><td>${r.apW}-${r.apL}${r.apT?'-'+r.apT:''}</td><td>${(r.apPct*100).toFixed(1)}%</td><td>${r.expW.toFixed(1)}</td><td class="${luckCls(lk)}">${sign}${lk.toFixed(1)}</td></tr>`;
+  }).join('');
+  const callout=(luckiest&&unluckiest&&luckiest.rid!==unluckiest.rid&&(luckiest.luck>=0.75||unluckiest.luck<=-0.75))
+    ? `<div class="luck-callouts">
+         ${luckiest.luck>=0.75?`<div class="luck-card"><div class="luck-card-label">Luckiest</div><div class="luck-card-name">${nameOf(luckiest.rid)}</div><div class="luck-card-sub">${luckiest.actualW} wins on ${luckiest.expW.toFixed(1)} expected · <span class="luck-hot">+${luckiest.luck.toFixed(1)}</span></div></div>`:''}
+         ${unluckiest.luck<=-0.75?`<div class="luck-card"><div class="luck-card-label">Unluckiest</div><div class="luck-card-name">${nameOf(unluckiest.rid)}</div><div class="luck-card-sub">${unluckiest.actualW} wins on ${unluckiest.expW.toFixed(1)} expected · <span class="luck-cold">${unluckiest.luck.toFixed(1)}</span></div></div>`:''}
+       </div>`
+    : '';
+  wrap.innerHTML=`${callout}<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>⚖️</span><div>Every week, each team is scored against the whole league instead of one opponent. The all-play table is the standings without schedule luck. <strong>Luck</strong> is actual wins minus expected wins: positive means the schedule has been kind.</div></div><div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st"><thead><tr><th>#</th><th>Manager</th><th>Record</th><th>All-Play</th><th>AP%</th><th>Exp W</th><th>Luck</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
 // ══════════ Playoff brackets ══════════
 let bracketSeason=null,draftSeason=null;
 function seasonNameMap(season){
@@ -1044,7 +1128,7 @@ function renderManagerProfiles(trades){const profiles={};S.rosters.forEach(r=>{c
 function switchTab(t){['season','history','trades'].forEach(tab=>{document.getElementById(`tab-${tab}`).classList.toggle('active',t===tab);document.getElementById(`pane-${tab}`).classList.toggle('hidden',t!==tab);});_activeSecId=null;_jumpUntil=0;window.scrollTo({top:0});if(t==='history'&&!histLoaded)loadHistory();if(t==='trades'){if(!tradesEnabled(S.league)){document.getElementById('trades-disabled').classList.remove('hidden');document.getElementById('trades-content').classList.add('hidden');buildSecNav();return;}document.getElementById('trades-disabled').classList.add('hidden');document.getElementById('trades-content').classList.remove('hidden');if(!histLoaded)loadHistory().then(()=>initTradeTab());else initTradeTab();}buildSecNav();}
 function switchMTab(t){document.getElementById('mtab-roster').classList.toggle('active',t==='roster');document.getElementById('mtab-history').classList.toggle('active',t==='history');document.getElementById('mb-roster').classList.toggle('hidden',t!=='roster');document.getElementById('mb-history').classList.toggle('hidden',t!=='history');}
 
-function renderDash(){hideLoad();renderLeagueFormatRow();document.getElementById('league-name-hdr').textContent=S.league?.name||'';const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent=typeLabel(leagueType);lth.className='league-type-hdr lth-'+leagueType;}show('hdr-right');show('dash');if(leagueStatus==='predraft'||leagueStatus==='drafting'){renderPredraft();renderPredraftActivity();document.getElementById('season-content').classList.add('hidden');document.getElementById('predraft-wrap').classList.remove('hidden');}else{document.getElementById('predraft-wrap').classList.add('hidden');document.getElementById('predraft-wrap').innerHTML='';document.getElementById('season-content').classList.remove('hidden');renderSnap();renderStandingsSection();renderAge();renderTx();renderMgr();}switchTab('season');}
+function renderDash(){hideLoad();renderLeagueFormatRow();document.getElementById('league-name-hdr').textContent=S.league?.name||'';const lth=document.getElementById('league-type-hdr');if(lth){lth.textContent=typeLabel(leagueType);lth.className='league-type-hdr lth-'+leagueType;}show('hdr-right');show('dash');if(leagueStatus==='predraft'||leagueStatus==='drafting'){renderPredraft();renderPredraftActivity();document.getElementById('season-content').classList.add('hidden');document.getElementById('predraft-wrap').classList.remove('hidden');}else{document.getElementById('predraft-wrap').classList.add('hidden');document.getElementById('predraft-wrap').innerHTML='';document.getElementById('season-content').classList.remove('hidden');renderSnap();renderStandingsSection();renderLuck();renderAge();renderTx();renderMgr();}switchTab('season');}
 function renderPredraft(){const l=S.league;const s=l.settings||{};const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const typeDesc={chopped:'Lowest score each week gets chopped. Last team standing wins.',dynasty:'Keep your roster year to year. Build for the long haul.',keeper:'Carry select players into next season.',redraft:'Fresh draft every year. Win it this season.'}[leagueType];document.getElementById('predraft-wrap').innerHTML=`<div class="predraft-panel"><div class="predraft-icon">${leagueType==='chopped'?'🪓':'📋'}</div><h3>${leagueStatus==='drafting'?'Draft in progress':'Draft hasn\'t happened yet'}</h3><p>${l.name} is a <strong>${typeLabel(leagueType)}</strong> league. ${typeDesc} Standings, rosters, and activity will populate here once the draft completes and games are played.</p><div class="predraft-meta"><div class="predraft-stat"><div class="pv">${l.total_rosters}</div><div class="pl">Teams</div></div><div class="predraft-stat"><div class="pv">${scoring}</div><div class="pl">Scoring</div></div><div class="predraft-stat"><div class="pv">${s.draft_rounds||'?'}</div><div class="pl">Rounds</div></div><div class="predraft-stat"><div class="pv">${l.season}</div><div class="pl">Season</div></div></div><p style="font-size:.8rem;color:var(--tm);margin-top:16px">💡 Past seasons are already available — check the <strong>History</strong> tab to see last year's results.</p></div>`;}
 function renderPredraftActivity(){
   const txs=(S.transactions||[]).filter(t=>t.status==='complete').sort((a,b)=>b.created-a.created);

@@ -301,6 +301,14 @@ table.ht tr:hover td{background:var(--card-h)}
 .eval-pick-row select{flex:1;min-width:80px;background:var(--inp);border:1px solid var(--brd);border-radius:var(--rad);color:var(--tp);font-size:.78rem;padding:6px 8px;outline:none}
 .eval-pick-row select:focus{border-color:var(--acc)}
 .eval-divider{display:flex;align-items:center;justify-content:center;font-size:1.3rem;color:var(--tm);padding-top:52px}
+.range-box{background:var(--bg);border:1px solid var(--brd);border-left:3px solid var(--grn);border-radius:var(--rad);padding:11px 14px;margin-top:14px;text-align:left}
+.range-warn{border-left-color:var(--ylw)}
+.range-head{font-size:.64rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--tm);margin-bottom:4px}
+.range-text{font-size:.83rem;color:var(--ts);line-height:1.5}
+.range-text strong{color:var(--tp)}
+.range-rows{display:flex;flex-direction:column;gap:4px;margin-top:10px}
+.range-row{display:flex;justify-content:space-between;font-size:.78rem;color:var(--tm)}
+.range-note{font-size:.72rem;color:var(--tm);font-style:italic;margin-top:10px}
 .eval-result-box{background:var(--card);border:1px solid var(--brd);border-radius:var(--radl);padding:18px;margin-top:16px;text-align:center}
 .eval-grade-big{font-size:3rem;font-weight:700;margin-bottom:4px}
 .eval-verdict{font-size:.88rem;color:var(--ts);margin-bottom:12px}
@@ -895,7 +903,7 @@ function toggleRosterAsset(side,key){
   const list=side==='a'?evalAssetsA:evalAssetsB;
   const i=list.findIndex(a=>a.key===key);
   if(i>=0)list.splice(i,1);
-  else list.push({key:asset.key,type:asset.type,name:asset.name,val:asset.val,pid:asset.pid,exact:asset.exact});
+  else list.push({key:asset.key,type:asset.type,name:asset.name,val:asset.val,pid:asset.pid,exact:asset.exact,season:asset.season,round:asset.round});
   renderEvalPool(side);refreshEvalUI();
   document.getElementById('eval-result-box')?.classList.add('hidden');
 }
@@ -1718,11 +1726,86 @@ function renderTradeGrades(){const fv=document.getElementById('trade-filter-sele
     }).join('')}${(side.faab||[]).map(f=>`<div class="trade-asset"><span class="pick-badge faab-badge">FAAB</span><span>${f.label}</span><span class="trade-asset-val">~${f.val.toLocaleString()}</span></div>`).join('')}</div>`;const verdictText=g.isTie?'Tie':g.winner===g.ridA?`${g.nameA} wins`:`${g.nameB} wins`;return`<div class="trade-card"><div class="trade-card-header"><div><span style="font-weight:600;font-size:.88rem">${g.nameA} ↔ ${g.nameB}</span>${t._year&&t._year!==CUR_YEAR?`<span class="pick-badge" style="margin-left:6px">${t._year}</span>`:''}</div><span class="trade-card-date">${date}</span></div><div class="trade-sides">${ra(g.sideA,g.nameA)}<div class="trade-divider">⇄</div>${ra(g.sideB,g.nameB)}</div>${g.hasPicks&&g.anyApprox&&!isRedraftPicks()?`<p class="pick-note">⚠️ Future-pick tiers are approximate (draft order not set yet).</p>`:''}${g.hasFaab?`<p class="pick-note">⚠️ FAAB is valued relative to this league's budget, so treat it as a rough figure.</p>`:''}<div class="trade-grade-wrap"><div class="val-bar-wrap"><span class="val-label" style="color:var(--acc)">${g.valA.toLocaleString()}</span><div class="val-bar-track"><div class="val-bar-a" style="width:${pctA}%"></div></div><span class="val-label val-label-r" style="color:var(--grn)">${g.valB.toLocaleString()}</span></div><div class="trade-grade-row" style="margin-top:8px"><div style="display:flex;align-items:center;gap:8px"><span class="grade-pill ${g.cls}">${g.grade}</span><span style="font-size:.82rem;color:var(--ts)">${g.label}</span></div><span class="verdict ${g.verdictCls}">${verdictText}</span></div></div></div>`;}).join('');}
 function evalSearch(side){const q=document.getElementById(`eval-search-${side}`).value.trim().toLowerCase();const rd=document.getElementById(`eval-results-${side}`);if(q.length<2){rd.classList.add('hidden');rd.innerHTML='';return;}const seen=new Set();const matches=[];Object.entries(S.players||{}).forEach(([pid,p])=>{const name=p.full_name||'';if(!name||seen.has(pid))return;if(!['QB','RB','WR','TE'].includes(p.position))return;if(p.status==='Inactive'&&!p.active)return;if(nameMatchesQuery(name,q)){seen.add(pid);matches.push({pid,name,val:getPlayerValueById(pid)});}});const top=matches.sort((a,b)=>b.val-a.val).slice(0,12);if(!top.length){rd.classList.add('hidden');return;}rd.innerHTML=top.map(p=>`<div class="eval-result-item" onclick="addEvalPlayer('${side}','${p.name.replace(/'/g,"\\'")}','${p.pid}',${p.val})"><span>${p.name}</span><span class="eval-result-val">${p.val.toLocaleString()}</span></div>`).join('');rd.classList.remove('hidden');}
 function addEvalPlayer(side,name,pid,val){const asset={type:'player',name,pid,val};if(side==='a')evalAssetsA.push(asset);else evalAssetsB.push(asset);document.getElementById(`eval-search-${side}`).value='';document.getElementById(`eval-results-${side}`).classList.add('hidden');refreshEvalUI();}
-function addEvalPick(side){const year=document.getElementById(`eval-pick-year-${side}`).value;const round=document.getElementById(`eval-pick-round-${side}`).value;const tier=document.getElementById(`eval-pick-tier-${side}`).value;const val=pickValue(year,round,tier);const roundLabel=['','1st','2nd','3rd','4th'][parseInt(round)]||round+'th';const tierCap=tier.charAt(0).toUpperCase()+tier.slice(1);const label=`${year} ${roundLabel} ${tierCap}`;if(side==='a')evalAssetsA.push({type:'pick',name:label,val});else evalAssetsB.push({type:'pick',name:label,val});refreshEvalUI();}
+function addEvalPick(side){const year=document.getElementById(`eval-pick-year-${side}`).value;const round=document.getElementById(`eval-pick-round-${side}`).value;const tier=document.getElementById(`eval-pick-tier-${side}`).value;const val=pickValue(year,round,tier);const roundLabel=['','1st','2nd','3rd','4th'][parseInt(round)]||round+'th';const tierCap=tier.charAt(0).toUpperCase()+tier.slice(1);const label=`${year} ${roundLabel} ${tierCap}`;if(side==='a')evalAssetsA.push({type:'pick',name:label,val,exact:true});else evalAssetsB.push({type:'pick',name:label,val,exact:true});refreshEvalUI();}
 function removeEvalAsset(side,idx){if(side==='a')evalAssetsA.splice(idx,1);else evalAssetsB.splice(idx,1);if(evalMode==='rosters')renderEvalPool(side);refreshEvalUI();}
 function assetValue(a){return a.type==='pick'?a.val:(a.pid?getPlayerValueById(a.pid):getPlayerValue(a.name));}
 function refreshEvalUI(){['a','b'].forEach(side=>{const assets=side==='a'?evalAssetsA:evalAssetsB;const total=assets.reduce((s,a)=>s+assetValue(a),0);document.getElementById(`eval-assets-${side}`).innerHTML=assets.map((a,i)=>{const v=assetValue(a);return`<div class="eval-asset-tag"><span>${a.name}</span><span style="font-size:.72rem;color:var(--tm);margin-left:8px">${v.toLocaleString()}</span><button class="eval-asset-remove" onclick="removeEvalAsset('${side}',${i})">×</button></div>`;}).join('');document.getElementById(`eval-total-${side}`).textContent=total.toLocaleString();});}
-function evaluateTrade(){const valA=evalAssetsA.reduce((s,a)=>s+assetValue(a),0);const valB=evalAssetsB.reduce((s,a)=>s+assetValue(a),0);if(!valA&&!valB){document.getElementById('eval-result-box').classList.add('hidden');return;}const isTied=valA===valB;const ratio=isTied?1.0:Math.max(valA,valB)/Math.max(Math.min(valA,valB),1);const g=gradeFromRatio(ratio);const winner=isTied?null:(valA>valB?'Side A':'Side B');const gc=g.cls==='grade-A'?'#4ade80':g.cls==='grade-B'?'#a78bfa':g.cls==='grade-C'?'#60a5fa':g.cls==='grade-D'?'#eab308':'#f87171';const verdictLine=isTied?'Perfectly even — nobody wins, nobody loses':g.label+(winner?` — ${winner} wins`:'');const box=document.getElementById('eval-result-box');box.innerHTML=`<div class="eval-grade-big" style="color:${gc}">${g.grade}</div><div class="eval-verdict">${verdictLine}</div><div class="eval-scores"><div class="eval-score-item"><div class="eval-score-val" style="color:var(--acc)">${valA.toLocaleString()}</div><div>Side A value</div></div><div class="eval-score-item"><div class="eval-score-val" style="color:var(--grn)">${valB.toLocaleString()}</div><div>Side B value</div></div><div class="eval-score-item"><div class="eval-score-val">${ratio.toFixed(2)}x</div><div>Value ratio</div></div></div>`;box.classList.remove('hidden');}
+// ══════════ Range-based verdicts ══════════
+// A future pick whose draft order isn't set has no knowable tier. Printing one number
+// for it ("2028 1st Early = 7,100") reads as knowledge and silently decides the grade.
+// Instead, grade across the plausible range and say what the trade hinges on.
+//
+// NOTE ON DIRECTION: in the evaluator each side's total is what that side GIVES, so the
+// winner is whoever gives LESS. (The trade cards are the opposite: they total what each
+// roster RECEIVED, so there the larger total wins.) This was inverted here previously.
+function sideName(side){
+  const rid=evalSideRoster&&evalSideRoster[side];
+  const r=rid?S.rosters.find(x=>String(x.roster_id)===String(rid)):null;
+  return (evalMode==='rosters'&&r)?teamName(r):('Side '+side.toUpperCase());
+}
+function unresolvedPicks(list){return list.filter(a=>a.type==='pick'&&a.exact===false&&a.season&&a.round);}
+function sideValueAt(list,tier){
+  return list.reduce((sum,a)=>{
+    if(a.type==='pick'&&a.exact===false&&a.season&&a.round)return sum+pickValue(a.season,a.round,tier);
+    return sum+assetValue(a);
+  },0);
+}
+function verdictOf(givesA,givesB){
+  const tied=givesA===givesB;
+  const ratio=tied?1.0:Math.max(givesA,givesB)/Math.max(Math.min(givesA,givesB),1);
+  return{givesA,givesB,tied,ratio,g:gradeFromRatio(ratio),
+    winner:tied?null:(givesA<givesB?'a':'b'),   // gives less = comes out ahead
+    gap:Math.abs(givesA-givesB)};
+}
+function evaluateTrade(){
+  const unA=unresolvedPicks(evalAssetsA),unB=unresolvedPicks(evalAssetsB);
+  const hasUnknown=unA.length>0||unB.length>0;
+  const baseA=sideValueAt(evalAssetsA,'mid'),baseB=sideValueAt(evalAssetsB,'mid');
+  if(!baseA&&!baseB){document.getElementById('eval-result-box').classList.add('hidden');return;}
+  const base=verdictOf(baseA,baseB);
+  const nameA=sideName('a'),nameB=sideName('b');
+  const nameOf=w=>w==='a'?nameA:w==='b'?nameB:null;
+  const gc=base.g.cls==='grade-A'?'#4ade80':base.g.cls==='grade-B'?'#a78bfa':base.g.cls==='grade-C'?'#60a5fa':base.g.cls==='grade-D'?'#eab308':'#f87171';
+  const w=nameOf(base.winner);
+  const verdictLine=base.tied?'Perfectly even, nobody wins and nobody loses':base.g.label+(w?` — ${w} comes out ahead`:'');
+
+  let rangeHtml='';
+  if(hasUnknown){
+    // A does best when the picks A gives land LATE (worth less) and the picks A receives
+    // land EARLY (worth more). Reverse for A's worst case.
+    const bestForA=verdictOf(sideValueAt(evalAssetsA,'late'),sideValueAt(evalAssetsB,'early'));
+    const worstForA=verdictOf(sideValueAt(evalAssetsA,'early'),sideValueAt(evalAssetsB,'late'));
+    const oneSided=(unA.length>0)!==(unB.length>0);
+    const names=[...unA,...unB].map(p=>p.name.split(' · ')[0]);
+    const label=names.length===1?`the ${names[0]}`:`${names.length} unsettled picks`;
+    if(bestForA.winner===worstForA.winner){
+      const sw=nameOf(bestForA.winner);
+      rangeHtml=`<div class="range-box"><div class="range-head">Holds up either way</div><div class="range-text">${sw?`<strong>${sw}</strong> comes out ahead however ${label} lands.`:`Still even however ${label} lands.`}</div></div>`;
+    }else{
+      // Describe it from the side that actually owns the uncertainty when it's one-sided.
+      let text;
+      if(oneSided&&unA.length){
+        text=`If ${label} lands <strong>late</strong>, <strong>${nameOf(bestForA.winner)}</strong> comes out ahead by about ${bestForA.gap.toLocaleString()}. If it lands <strong>early</strong>, <strong>${nameOf(worstForA.winner)}</strong> does, by about ${worstForA.gap.toLocaleString()}.`;
+      }else if(oneSided&&unB.length){
+        text=`If ${label} lands <strong>early</strong>, <strong>${nameOf(bestForA.winner)}</strong> comes out ahead by about ${bestForA.gap.toLocaleString()}. If it lands <strong>late</strong>, <strong>${nameOf(worstForA.winner)}</strong> does, by about ${worstForA.gap.toLocaleString()}.`;
+      }else{
+        text=`Depending on how ${label} land, this swings between <strong>${nameOf(bestForA.winner)}</strong> ahead by ${bestForA.gap.toLocaleString()} and <strong>${nameOf(worstForA.winner)}</strong> ahead by ${worstForA.gap.toLocaleString()}.`;
+      }
+      rangeHtml=`<div class="range-box range-warn"><div class="range-head">Hinges on ${label}</div><div class="range-text">${text}</div></div>`;
+    }
+    const rng=(x,y)=>{const lo=Math.min(x,y),hi=Math.max(x,y);return lo===hi?lo.toLocaleString():lo.toLocaleString()+' – '+hi.toLocaleString();};
+    rangeHtml+=`<div class="range-rows"><div class="range-row"><span>${nameA} gives</span><span>${rng(bestForA.givesA,worstForA.givesA)}</span></div><div class="range-row"><span>${nameB} gives</span><span>${rng(bestForA.givesB,worstForA.givesB)}</span></div></div>`;
+  }
+
+  const box=document.getElementById('eval-result-box');
+  box.innerHTML=`<div class="eval-grade-big" style="color:${gc}">${base.g.grade}</div><div class="eval-verdict">${verdictLine}</div>`
+    +`<div class="eval-scores"><div class="eval-score-item"><div class="eval-score-val" style="color:var(--acc)">${baseA.toLocaleString()}</div><div>${nameA} gives</div></div>`
+    +`<div class="eval-score-item"><div class="eval-score-val" style="color:var(--grn)">${baseB.toLocaleString()}</div><div>${nameB} gives</div></div>`
+    +`<div class="eval-score-item"><div class="eval-score-val">${base.ratio.toFixed(2)}x</div><div>Value ratio</div></div></div>`
+    +rangeHtml
+    +(hasUnknown?`<p class="range-note">Grade assumes a mid-round landing for picks whose draft order isn't set yet.</p>`:'');
+  box.classList.remove('hidden');
+}
 function clearEvaluator(){evalAssetsA=[];evalAssetsB=[];if(evalMode==='rosters'){renderEvalPool('a');renderEvalPool('b');}refreshEvalUI();document.getElementById('eval-result-box').classList.add('hidden');document.getElementById('eval-search-a').value='';document.getElementById('eval-search-b').value='';}
 function renderManagerProfiles(trades){const profiles={};S.rosters.forEach(r=>{const u=S.users.find(u=>u.user_id===r.owner_id)||{};profiles[r.roster_id]={name:u.display_name||u.username||'Unknown',rosterId:r.roster_id,trades:0,valueGained:0,valueLost:0,wins:0,losses:0,ties:0};});trades.forEach(t=>{const g=gradeTrade(t);if(!g)return;[g.ridA,g.ridB].forEach(rid=>{if(!profiles[rid])return;profiles[rid].trades++;if(g.isTie){profiles[rid].ties++;}else if(String(rid)===String(g.winner)){profiles[rid].valueGained+=(Math.max(g.valA,g.valB)-Math.min(g.valA,g.valB));profiles[rid].wins++;}else{profiles[rid].valueLost+=(Math.max(g.valA,g.valB)-Math.min(g.valA,g.valB));profiles[rid].losses++;}});});const sorted=Object.values(profiles).sort((a,b)=>b.trades-a.trades);document.getElementById('profile-grid').innerHTML=sorted.map(p=>{if(p.trades===0)return`<div class="profile-card"><div class="profile-name">${p.name}</div><p style="font-size:.8rem;color:var(--tm)">No trades found.</p></div>`;const netVal=p.valueGained-p.valueLost;const decidedTrades=p.wins+p.losses;const winRate=decidedTrades>0?Math.round((p.wins/decidedTrades)*100):null;const record=p.ties>0?`${p.wins}-${p.losses}-${p.ties} (W-L-T)`:`${p.wins}-${p.losses}`;const winRateStr=winRate!==null?`${winRate}% win rate`:'—';const tags=[];const addCount=trades.filter(t=>(t.roster_ids||[]).includes(p.rosterId)&&Object.values(t.adds||{}).includes(p.rosterId)).length;const dropCount=trades.filter(t=>(t.roster_ids||[]).includes(p.rosterId)&&Object.values(t.drops||{}).includes(p.rosterId)).length;if(addCount>dropCount*1.3)tags.push('<span class="buyer-tag">Buyer</span>');else if(dropCount>addCount*1.3)tags.push('<span class="seller-tag">Seller</span>');else tags.push('<span class="balanced-tag">Balanced</span>');if(decidedTrades>=3&&winRate>=65)tags.push('<span class="sharp-tag">Sharp</span>');else if(decidedTrades>=3&&winRate<=35)tags.push('<span class="generous-tag">Generous</span>');return`<div class="profile-card"><div class="profile-name">${p.name}</div><div class="profile-stats"><div class="profile-stat"><span class="profile-stat-label">Trades</span><span class="profile-stat-val">${p.trades}</span></div><div class="profile-stat"><span class="profile-stat-label">Record</span><span class="profile-stat-val">${record}</span></div><div class="profile-stat"><span class="profile-stat-label">Win rate</span><span class="profile-stat-val">${winRateStr}</span></div><div class="profile-stat"><span class="profile-stat-label">Net value</span><span class="profile-stat-val" style="color:${netVal>=0?'var(--grn)':'var(--red)'}">${netVal>=0?'+':''}${netVal.toLocaleString()}</span></div></div><div class="profile-tags">${tags.join('')}</div></div>`;}).join('');}
 

@@ -40,6 +40,11 @@ week, one trade, one FAAB claim, a traded future pick, and a completed rookie dr
 | Nothing clinched or eliminated in week 3 | the exact arithmetic calling a race too early |
 | Odds table fits 390px without scrolling | the Status column drifting off a phone screen |
 | Divisional assumption and tiebreak stated | the model quietly guessing a league's rules |
+| Median badge shows in the format row | a league rule that changes every record going unsaid |
+| Weeks remaining counts weeks, not results | two-results-a-week read as two weeks |
+| Playoff odds render in a median league | the section silently hiding itself |
+| Luck shows the head-to-head record | the median game inflating every luck number |
+| Streak <= weeks played in a median league | the live week creeping back into the streak |
 
 ## Adding a case
 
@@ -47,6 +52,11 @@ Prefer asserting something a **user would notice**. The column-visibility checks
 because a CSS rule once hid the Luck column on phones, which no logic test would have
 found. The playoff-odds width check exists for the same reason: the Status tag is the
 point of that table, and it was scrolling off a phone screen while every logic test passed.
+
+The suite loads **two** leagues: the normal one, and `MEDIAN_LEAGUE_ID`, the same
+league with Sleeper's "Extra Game Each Week Against League Median" turned on. In that
+mode `roster.settings` counts two results per week, which broke three separate things
+at once, so the median pass is not optional decoration.
 
 Note that `fixtures.matchups()` returns **pairings with `points: 0`** for unplayed weeks,
 matching the real API. Returning `[]` there would hide the remaining schedule and with it

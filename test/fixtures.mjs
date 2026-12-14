@@ -1,6 +1,9 @@
 // Mocked Sleeper + FantasyCalc responses for the smoke test.
 // Shapes mirror the real API payloads this app depends on.
 export const LEAGUE_ID = '1000000000000000001';
+// Same league with 'Extra Game Each Week Against League Median' turned on, so the
+// suite can prove the two-games-a-week paths without a second fixture set.
+export const MEDIAN_LEAGUE_ID = '1000000000000000009';
 export const PREV_LEAGUE_ID = '1000000000000000000';
 const TEAMS = 12;
 const WEEKS_PLAYED = 3;
@@ -87,6 +90,26 @@ export function matchups(week) {
   });
 }
 
+// The median result for a week: above the midpoint of the middle two scores is an
+// extra win, below an extra loss, exactly on it a tie.
+export function medianResult(rid, wk) {
+  const all = Array.from({ length: TEAMS }, (_, i) => score(i + 1, wk)).sort((a, b) => a - b);
+  const m = (all[TEAMS / 2 - 1] + all[TEAMS / 2]) / 2;
+  const mine = score(rid, wk);
+  return mine > m ? 'w' : mine < m ? 'l' : 't';
+}
+
+// Rosters whose records carry BOTH results per week, exactly as Sleeper reports them.
+export const medianRosters = rosters.map(r => {
+  let w = 0, l = 0, t = 0;
+  for (let wk = 1; wk <= WEEKS_PLAYED; wk++) {
+    const res = medianResult(r.roster_id, wk);
+    if (res === 'w') w++; else if (res === 'l') l++; else t++;
+  }
+  return { ...r, settings: { ...r.settings,
+    wins: r.settings.wins + w, losses: r.settings.losses + l, ties: r.settings.ties + t } };
+});
+
 export const league = {
   league_id: LEAGUE_ID,
   name: 'Smoke Test Dynasty',
@@ -101,6 +124,14 @@ export const league = {
     type: 2, divisions: 2, playoff_teams: 6, draft_rounds: 4,
     waiver_budget: 100, disable_trades: 0, playoff_week_start: 15
   }
+};
+
+export const medianLeague = {
+  ...league,
+  league_id: MEDIAN_LEAGUE_ID,
+  name: 'Smoke Test Median',
+  previous_league_id: null,
+  settings: { ...league.settings, league_average_match: 1 }
 };
 
 export const prevLeague = {

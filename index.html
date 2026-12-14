@@ -133,6 +133,7 @@ body{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bot
 .lf-ppr{background:rgba(34,197,94,.15);color:#4ade80;border:1px solid rgba(34,197,94,.3)}
 .lf-te{background:rgba(234,179,8,.15);color:var(--ylw);border:1px solid rgba(234,179,8,.3)}
 .lf-std{background:rgba(71,85,105,.15);color:var(--ts);border:1px solid rgba(71,85,105,.2)}
+.lf-median{background:rgba(234,179,8,.15);color:var(--ylw);border:1px solid rgba(234,179,8,.3)}
 .lf-chop{background:rgba(249,115,22,.15);color:var(--org);border:1px solid rgba(249,115,22,.3)}
 .lf-dyn{background:rgba(124,92,252,.15);color:#a78bfa;border:1px solid rgba(124,92,252,.3)}
 .lf-red{background:rgba(59,130,246,.15);color:#60a5fa;border:1px solid rgba(59,130,246,.3)}
@@ -704,6 +705,12 @@ const QB_MULT={sf:1.0,'1qb':0.55};
 let valuesBySleeperId={};
 let valueSource='fallback';
 let leagueType='redraft';
+// "Extra Game Each Week Against League Median": every team plays its head-to-head
+// matchup AND gets a second result against the league median, so roster.settings
+// wins/losses count TWO games per week. Anything that reasons in WEEKS has to divide.
+let medianOn=false;
+function gamesPerWeek(){return medianOn?2:1;}
+function decidedWeeks(roster){return Math.floor(decidedGames(roster)/gamesPerWeek());}
 let leagueStatus='inseason';
 let draftSlotsBySeason={};
 let tradedPicks=[];
@@ -826,7 +833,7 @@ function setSFFormat(val){sfFormat=val;['sf','1qb'].forEach(v=>document.getEleme
 function setTEPremium(val){tePremium=val;['off','plus','plusplus'].forEach(v=>document.getElementById(`te-btn-${v}`).classList.toggle('active',v===val));updateValueSettingsTitle();if(window._allGradedTrades){renderTradeGrades();renderManagerProfiles(window._allGradedTrades);}refreshEvalUI();}
 function updateValueSettingsTitle(){const rec=S.league?.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const sfLabel=sfFormat==='sf'?'Superflex':'1QB';const teLabel=tePremium==='off'?'Standard TE':tePremium==='plus'?'TE+':'TE++';document.getElementById('value-settings-title').textContent=`${sfLabel} · ${scoring} · ${teLabel}`;const vb=document.getElementById('value-basis');if(vb)vb.textContent=fcIsDynasty()?'sourced from real dynasty trades':'sourced from real redraft trades';const badge=document.getElementById('value-source-badge');if(badge){if(valueSource==='live'){badge.className='value-source-badge vsb-live';badge.textContent='● Live values (updated today)';}else if(valueSource==='cached'){badge.className='value-source-badge vsb-live';badge.textContent='● Live values (cached today)';}else{badge.className='value-source-badge vsb-fallback';badge.textContent='⚠ Offline estimates';}}}
 
-function renderLeagueFormatRow(){const l=S.league;if(!l)return;const rp=l.roster_positions||[];const rec=l.scoring_settings?.rec;const isSF=rp.includes('SF')||rp.filter(p=>p==='QB').length>1;const te=detectTEPremium(l);const pills=[];if(rec===1)pills.push(`<span class="lf-pill lf-ppr">Full PPR</span>`);else if(rec===.5)pills.push(`<span class="lf-pill lf-ppr">Half PPR</span>`);else pills.push(`<span class="lf-pill lf-std">Standard</span>`);pills.push(isSF?`<span class="lf-pill lf-sf">Superflex</span>`:`<span class="lf-pill lf-1qb">1QB</span>`);if(te==='plusplus')pills.push(`<span class="lf-pill lf-te">TE++</span>`);else if(te==='plus')pills.push(`<span class="lf-pill lf-te">TE+</span>`);document.getElementById('league-format-row').innerHTML=`<span class="lf-label">Format</span>${pills.join('')}`;}
+function renderLeagueFormatRow(){const l=S.league;if(!l)return;const rp=l.roster_positions||[];const rec=l.scoring_settings?.rec;const isSF=rp.includes('SF')||rp.filter(p=>p==='QB').length>1;const te=detectTEPremium(l);const pills=[];if(rec===1)pills.push(`<span class="lf-pill lf-ppr">Full PPR</span>`);else if(rec===.5)pills.push(`<span class="lf-pill lf-ppr">Half PPR</span>`);else pills.push(`<span class="lf-pill lf-std">Standard</span>`);pills.push(isSF?`<span class="lf-pill lf-sf">Superflex</span>`:`<span class="lf-pill lf-1qb">1QB</span>`);if(te==='plusplus')pills.push(`<span class="lf-pill lf-te">TE++</span>`);else if(te==='plus')pills.push(`<span class="lf-pill lf-te">TE+</span>`);if(medianOn)pills.push(`<span class="lf-pill lf-median" title="Every team plays a second game each week against the league median, so records run to two results per week.">Median game</span>`);document.getElementById('league-format-row').innerHTML=`<span class="lf-label">Format</span>${pills.join('')}`;}
 
 function ordinal(n){if(!n&&n!==0)return'?';const s=['th','st','nd','rd'];const v=n%100;return n+(s[(v-20)%10]||s[v]||s[0]);}
 function pickValue(year,round,tier){const offset=Math.max(0,parseInt(year)-CUR_YEAR);const base={1:{early:7100,mid:5600,late:4000},2:{early:3200,mid:2400,late:1800},3:{early:1600,mid:1200,late:900},4:{early:900,mid:700,late:500}};const decay=[1,.78,.58,.42];return Math.round((base[parseInt(round)]?.[tier]||600)*(decay[offset]||.35));}
@@ -978,7 +985,7 @@ async function loadDash(id){
     lbl('Loading league...');
     const[league,rosters,users]=await Promise.all([api('/league/'+id),api('/league/'+id+'/rosters'),api('/league/'+id+'/users')]);
     S.league=league;S.rosters=rosters;S.users=users;S.users.forEach(u=>{currentNames[u.user_id]=u.display_name||u.username||'Unknown';});
-    leagueType=detectLeagueType(league);leagueStatus=getLeagueStatus(league);
+    leagueType=detectLeagueType(league);medianOn=league?.settings?.league_average_match===1;leagueStatus=getLeagueStatus(league);
     const detected=detectFormats(S.league);sfFormat=detected.sf;tePremium=detected.te;
     ['sf','1qb'].forEach(v=>document.getElementById(`sf-btn-${v}`).classList.toggle('active',v===sfFormat));
     ['off','plus','plusplus'].forEach(v=>document.getElementById(`te-btn-${v}`).classList.toggle('active',v===tePremium));
@@ -1636,8 +1643,12 @@ function renderPicksForRoster(rid){
 // already in memory from loadDash.
 function computeAllPlay(){
   const out={};
-  S.rosters.forEach(r=>{out[r.roster_id]={rid:r.roster_id,apW:0,apL:0,apT:0,expW:0,weeks:0};});
-  for(let w=1;w<=S.week;w++){
+  S.rosters.forEach(r=>{out[r.roster_id]={rid:r.roster_id,apW:0,apL:0,apT:0,expW:0,weeks:0,h2hW:0,h2hL:0,h2hT:0};});
+  // Bounded at the last FINISHED week so expected and actual are measured over the
+  // same games. It used to run to S.week, counting a live week's partial scores
+  // toward expected wins while actual wins came from the settled record only.
+  const lastDone=maxDecidedWeek();
+  for(let w=1;w<=lastDone;w++){
     const wm=S.matchups[w];
     if(!wm||!wm.length)continue;
     // Only teams that actually posted a score that week. A week nobody has played yet
@@ -1660,15 +1671,29 @@ function computeAllPlay(){
       rec.apL+=(n-1-beat-tied);
       rec.expW+=(beat+tied*0.5)/(n-1);
       rec.weeks++;
+      // Head-to-head result, read from the matchup rather than the stored record.
+      // In a median league the stored record also contains the median game, which
+      // carries no luck at all: you win it on your own score, with no opponent draw.
+      // Counting it made every above-median team read as wildly lucky.
+      const op=scored.find(o=>o.matchup_id===me.matchup_id&&o.roster_id!==me.roster_id);
+      if(op){
+        if(me.points>op.points)rec.h2hW++;
+        else if(me.points<op.points)rec.h2hL++;
+        else rec.h2hT++;
+      }
     });
   }
   Object.values(out).forEach(r=>{
     const games=r.apW+r.apL+r.apT;
     r.apPct=games?(r.apW+r.apT*0.5)/games:0;
     const roster=S.rosters.find(x=>x.roster_id===r.rid);
-    r.actualW=roster?.settings?.wins||0;
-    r.actualL=roster?.settings?.losses||0;
-    r.actualT=roster?.settings?.ties||0;
+    // The full record Sleeper shows, kept for the standings and the median badge.
+    r.fullW=roster?.settings?.wins||0;
+    r.fullL=roster?.settings?.losses||0;
+    r.fullT=roster?.settings?.ties||0;
+    // What the luck maths actually compares. Identical to the full record unless the
+    // league runs a median game.
+    r.actualW=r.h2hW;r.actualL=r.h2hL;r.actualT=r.h2hT;
     r.luck=r.actualW-r.expW;
   });
   return out;
@@ -1718,7 +1743,7 @@ function renderLuck(){
       : `<div class="lkbar-fill" style="right:50%;width:${pct}%;background:#f87171"></div>`;
     return`<tr><td style="color:var(--tm);font-weight:600">${i+1}</td><td style="font-weight:600">${nameOf(r.rid)}</td><td><div class="cell-main">${r.actualW}-${r.actualL}${r.actualT?'-'+r.actualT:''}</div><div class="cell-sub">earned ${r.expW.toFixed(1)}-${expL.toFixed(1)}</div></td><td><div class="cell-main ${luckCls(lk)}">${sign}${lk.toFixed(1)} <span class="lk-badge ${b.c}">${b.t}</span></div><div class="lkbar"><div class="lkbar-mid"></div>${fill}</div></td></tr>`;
   }).join('');
-  wrap.innerHTML=`${callout}<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>\u2696\ufe0f</span><div>Each week every team is scored against the whole league, not just its opponent. <strong>Earned</strong> is the record that scoring deserved. <strong>Luck</strong> is the gap: green means the schedule has been kind, red means it hasn't.</div></div><div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st st-keep"><thead><tr><th>#</th><th>Manager</th><th>Record</th><th>Luck</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  wrap.innerHTML=`${callout}<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>\u2696\ufe0f</span><div>Each week every team is scored against the whole league, not just its opponent. <strong>Earned</strong> is the record that scoring deserved. <strong>Luck</strong> is the gap: green means the schedule has been kind, red means it hasn't.${medianOn?` This league plays an extra game each week against the league median, so the record shown here is the <strong>head-to-head half only</strong>. You win the median game on your own score, with no opponent draw, so there is no luck in it to measure.`:''}</div></div><div class="card" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="st st-keep"><thead><tr><th>#</th><th>Manager</th><th>Record</th><th>Luck</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 // ══════════ Playoff brackets ══════════
@@ -2067,7 +2092,10 @@ function regSeasonWeeks(){
   return (pws&&pws>1)?pws-1:14;
 }
 function maxDecidedWeek(){
-  return Math.max(0,...S.rosters.map(r=>decidedGames(r)));
+  // Weeks, not games. In a median league each week settles two results, so reading
+  // the raw record here put this at 2x the real week and emptied the remaining
+  // schedule, which silently hid the whole playoff-odds section.
+  return Math.max(0,...S.rosters.map(r=>decidedWeeks(r)));
 }
 function teamScoreStats(){
   // Only finished weeks feed the distribution. The live week is mid-flight, so its
@@ -2138,19 +2166,34 @@ function simulatePlayoffs(){
   const made=new Float64Array(n),seedSum=new Float64Array(n);
   const W=new Float64Array(n),P=new Float64Array(n);
   const arr=new Array(n);
-  // Pairs are resolved to array indices once, outside the run loop.
-  const flat=[];
-  sched.forEach(wk=>wk.games.forEach(g=>{
-    const a=idx[g[0]],b=idx[g[1]];
-    if(a!=null&&b!=null)flat.push(a,b);
-  }));
+  // Pairs are resolved to array indices once, outside the run loop. Grouped BY WEEK,
+  // because a median league needs every score in a week before it can take the median.
+  const weeks=sched.map(wk=>{
+    const f=[];
+    wk.games.forEach(g=>{const a=idx[g[0]],b=idx[g[1]];if(a!=null&&b!=null)f.push(a,b);});
+    return f;
+  }).filter(f=>f.length);
+  const sc=new Float64Array(n),part=new Int32Array(n),medBuf=new Float64Array(n);
+  let gameCount=0;weeks.forEach(f=>gameCount+=f.length/2);
   for(let run=0;run<PO_RUNS;run++){
     W.set(bw);P.set(bp);
-    for(let k=0;k<flat.length;k+=2){
-      const a=flat[k],b=flat[k+1];
-      const sa=mean[a]+sd[a]*gauss(),sb=mean[b]+sd[b]*gauss();
-      P[a]+=sa;P[b]+=sb;
-      if(sa>sb)W[a]++;else if(sb>sa)W[b]++;else{W[a]+=0.5;W[b]+=0.5;}
+    for(const f of weeks){
+      let np=0;
+      for(let k=0;k<f.length;k+=2){
+        const a=f[k],b=f[k+1];
+        const sa=mean[a]+sd[a]*gauss(),sb=mean[b]+sd[b]*gauss();
+        sc[a]=sa;sc[b]=sb;P[a]+=sa;P[b]+=sb;
+        part[np++]=a;part[np++]=b;
+        if(sa>sb)W[a]++;else if(sb>sa)W[b]++;else{W[a]+=0.5;W[b]+=0.5;}
+      }
+      if(medianOn&&np>1){
+        // Sleeper's league median is the average of the middle two scores. Above it
+        // is an extra win, below an extra loss, exactly on it a tie.
+        for(let i=0;i<np;i++)medBuf[i]=sc[part[i]];
+        const v=medBuf.subarray(0,np).sort();
+        const m=np%2?v[(np-1)>>1]:(v[np/2-1]+v[np/2])/2;
+        for(let i=0;i<np;i++){const t=part[i];if(sc[t]>m)W[t]++;else if(sc[t]===m)W[t]+=0.5;}
+      }
     }
     for(let i=0;i<n;i++)arr[i]=i;
     // Wins, then points for. Sleeper doesn't expose which tiebreaker a league uses,
@@ -2160,7 +2203,7 @@ function simulatePlayoffs(){
   }
   const res={};
   ids.forEach((id,i)=>{res[id]={odds:made[i]/PO_RUNS*100,avgSeed:seedSum[i]/PO_RUNS};});
-  return{res,spots,sched,weeks:sched.length,games:flat.length/2};
+  return{res,spots,sched,weeks:sched.length,games:gameCount,median:medianOn};
 }
 function playoffStatuses(){
   // Pure arithmetic, no simulation. A team is only called clinched or eliminated when
@@ -2169,7 +2212,7 @@ function playoffStatuses(){
   const spots=S.league?.settings?.playoff_teams||6,last=regSeasonWeeks(),out={};
   const info=S.rosters.map(r=>{
     const w=(r.settings?.wins||0)+(r.settings?.ties||0)*0.5;
-    const left=Math.max(0,last-decidedGames(r));
+    const left=Math.max(0,last-decidedWeeks(r))*gamesPerWeek();
     return{id:r.roster_id,w,left,max:w+left};
   });
   info.forEach(t=>{
@@ -2218,7 +2261,8 @@ function renderPlayoffOdds(){
   const divCount=S.league?.settings?.divisions||0;
   const divNote=divCount>1?` This league has ${divCount} divisions, and Sleeper doesn't say whether winning one earns an automatic bid, so the model seeds the top ${sim.spots} overall.`:'';
   wrap.innerHTML=`<div class="chop-info-banner" style="background:rgba(124,92,252,.06);border-color:rgba(124,92,252,.2)"><span>🎲</span><div>`+
-    `<strong>${sim.weeks} week${sim.weeks!==1?'s':''} left, ${sim.games} games to play.</strong> `+
+    `<strong>${sim.weeks} week${sim.weeks!==1?'s':''} left, ${sim.games} head-to-head game${sim.games!==1?'s':''} to play.</strong> `+
+    (sim.median?`This league also plays an extra game each week against the league median, which the model simulates too: every team's score is compared with the midpoint of that week, so records run to two results a week. `:'')+
     `Odds come from ${PO_RUNS.toLocaleString()} simulated seasons, drawing each team's weekly score from its scoring so far. Early in the year a team's average is pulled toward the league's, because a hot three weeks isn't proof yet. `+
     `Ties are broken on wins, then points for.${divNote} `+
     `The status tags aren't simulated: they're exact, so "Clinched" and "Eliminated" hold no matter how the rest falls.`+
@@ -2228,7 +2272,7 @@ function renderPlayoffOdds(){
 function renderStandingsSection(){const titleEl=document.getElementById('standings-title');const ageTitle=document.getElementById('age-title');const healthLabel=(leagueType==='dynasty'||leagueType==='keeper')?'Roster Age & Dynasty Health':'Roster Age';if(leagueType==='chopped'){titleEl.textContent='Survival Standings';ageTitle.textContent='Roster Age';renderChoppedStandings();renderEliminated();document.getElementById('elim-sec').classList.remove('hidden');}else{titleEl.textContent='Standings & Playoff Picture';ageTitle.textContent=healthLabel;renderH2HStandings();document.getElementById('elim-sec').classList.add('hidden');}}
 function getStreak(r){let n=0,t=null;// Start from the last DECIDED week. S.week is the live one, and a team that is ahead
 // mid-game would otherwise be credited with a win that hasn't happened.
-const decided=decidedGames(r);const from=decided>0?Math.min(S.week,decided):S.week-1;for(let w=from;w>=1;w--){const wm=S.matchups[w];if(!wm)continue;const me=wm.find(m=>m.roster_id===r.roster_id);if(!me)continue;const op=wm.find(m=>m.matchup_id===me.matchup_id&&m.roster_id!==r.roster_id);if(!op)continue;const w2=me.points>op.points;if(t===null)t=w2;if(w2!==t)break;n++;}return n===0?'-':`${t?'W':'L'}${n}`;}
+const decided=decidedWeeks(r);const from=decided>0?Math.min(S.week,decided):S.week-1;for(let w=from;w>=1;w--){const wm=S.matchups[w];if(!wm)continue;const me=wm.find(m=>m.roster_id===r.roster_id);if(!me)continue;const op=wm.find(m=>m.matchup_id===me.matchup_id&&m.roster_id!==r.roster_id);if(!op)continue;const w2=me.points>op.points;if(t===null)t=w2;if(w2!==t)break;n++;}return n===0?'-':`${t?'W':'L'}${n}`;}
 // Divisions were in the data (league.settings.divisions + roster.settings.division)
 // and never shown, so divisional leagues saw a flat table that didn't match their race.
 // Rank stays OVERALL — grouping is visual only, so no seeding is implied.

@@ -64,7 +64,7 @@ async function mockApi(page) {
     if (u.endsWith('/players/nfl')) return json(route, F.players);
     if ((m = u.match(/\/league\/(\d+)\/matchups\/(\d+)$/))) return json(route, F.matchups(+m[2]));
     if ((m = u.match(/\/league\/(\d+)\/transactions\/(\d+)$/))) return json(route, F.transactions(+m[2]));
-    if (u.match(/\/league\/\d+\/rosters$/)) return json(route, F.rosters);
+    if ((m = u.match(/\/league\/(\d+)\/rosters$/))) return json(route, m[1] === F.MEDIAN_LEAGUE_ID ? F.medianRosters : F.rosters);
     if (u.match(/\/league\/\d+\/users$/)) return json(route, F.users);
     if (u.match(/\/league\/\d+\/traded_picks$/)) return json(route, F.tradedPicks);
     if (u.match(/\/league\/\d+\/drafts$/)) return json(route, F.drafts);
@@ -72,7 +72,7 @@ async function mockApi(page) {
     if (u.match(/\/league\/\d+\/losers_bracket$/)) return json(route, []);
     if (u.match(/\/draft\/[^/]+\/picks$/)) return json(route, F.draftPicks);
     if (u.match(/\/draft\/[^/]+$/)) return json(route, F.draft);
-    if ((m = u.match(/\/league\/(\d+)$/))) return json(route, m[1] === F.PREV_LEAGUE_ID ? F.prevLeague : F.league);
+    if ((m = u.match(/\/league\/(\d+)$/))) return json(route, m[1] === F.PREV_LEAGUE_ID ? F.prevLeague : m[1] === F.MEDIAN_LEAGUE_ID ? F.medianLeague : F.league);
     return json(route, {});
   });
 }
@@ -88,7 +88,8 @@ const run = async () => {
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 
   await mockApi(page);
-  await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: 'domcontentloaded' });
+  const pageUrl = `http://127.0.0.1:${port}/index.html`;
+  await page.goto(pageUrl, { waitUntil: 'domcontentloaded' });
 
   await page.fill('#li', F.LEAGUE_ID);
   await page.click('button:has-text("Load League")');
@@ -149,6 +150,60 @@ const run = async () => {
     check('the divisional assumption is stated on screen', /divisions/.test(poTxt) && /top \d+ overall/.test(poTxt), poTxt.slice(0, 120));
     check('the tiebreaker is stated on screen', /wins, then points for/.test(poTxt), poTxt.slice(0, 120));
   }
+
+  // --- median leagues: two results a week must not be read as two weeks ---
+  // Every bug this guards against was live at once: the odds section vanished, luck
+  // read roughly double, and the streak counted the in-progress week again.
+  await page.goto(pageUrl, { waitUntil: 'domcontentloaded' });
+  await page.fill('#li', F.MEDIAN_LEAGUE_ID);
+  await page.click('button:has-text("Load League")');
+  await page.waitForSelector('#dash:not(.hidden)', { timeout: 20000 });
+  await page.waitForTimeout(400);
+
+  const medRoster = F.medianRosters[0].settings;
+  const medGames = medRoster.wins + medRoster.losses + medRoster.ties;
+  check('fixture really is a median league', medGames === F.EXPECT.WEEKS_PLAYED * 2, `${medGames} games over ${F.EXPECT.WEEKS_PLAYED} weeks`);
+
+  const fmt = (await page.textContent('#league-format-row')) || '';
+  check('median badge appears in the format row', /Median game/.test(fmt), fmt.trim());
+
+  check('playoff odds still render in a median league', await page.isVisible('#sec-playoffs'), 'section hid itself: the week counter read games as weeks');
+  const medOddsTxt = (await page.textContent('#sec-playoffs')) || '';
+  check('the odds explain the median game', /league median/.test(medOddsTxt), medOddsTxt.slice(0, 160));
+  // The sharpest probe for the week-counter bug. Reading the record as weeks makes
+  // this count start from week 7 instead of week 4, so the banner undercounts. Late
+  // in a real season the same error pushes it past the end and hides the section.
+  const medWeeksLeft = parseInt((medOddsTxt.match(/(\d+)\s+weeks? left/) || [])[1]);
+  check('weeks remaining counts weeks, not results', medWeeksLeft === F.EXPECT.LAST_REG - F.EXPECT.WEEKS_PLAYED, `banner said ${medWeeksLeft}, expected ${F.EXPECT.LAST_REG - F.EXPECT.WEEKS_PLAYED}`);
+  // Two results a week means twice the games left to play.
+  const medGamesLeft = parseInt((medOddsTxt.match(/(\d+)\s+head-to-head/) || [])[1]);
+  check('head-to-head games left is one per team pair per week', medGamesLeft === (F.EXPECT.LAST_REG - F.EXPECT.WEEKS_PLAYED) * F.EXPECT.TEAMS / 2, `banner said ${medGamesLeft}`);
+
+  // Luck is a head-to-head measure. The median game has no opponent draw in it, so
+  // folding it in used to show every above-median team as wildly lucky.
+  const medLuck = await page.$$eval('#sec-luck tbody tr', rs => rs.map(r => {
+    const main = r.children[2].querySelector('.cell-main');
+    const val = r.children[3].querySelector('.cell-main');
+    return { rec: main ? main.textContent.trim() : '', luck: parseFloat((val ? val.textContent : '').replace('+', '')) };
+  }));
+  check('luck table renders in a median league', medLuck.length === F.EXPECT.TEAMS, 'got ' + medLuck.length);
+  const medRecGames = medLuck.map(r => r.rec.split('-').reduce((a, b) => a + (parseInt(b) || 0), 0));
+  check('luck shows the head-to-head record, not the doubled one', medRecGames.every(g => g === F.EXPECT.WEEKS_PLAYED), 'games per row: ' + medRecGames.join(','));
+  const medMaxLuck = Math.max(...medLuck.map(r => Math.abs(r.luck)));
+  check('luck stays within what the weeks allow', medMaxLuck <= F.EXPECT.WEEKS_PLAYED, `biggest swing ${medMaxLuck} over ${F.EXPECT.WEEKS_PLAYED} weeks`);
+  const medLuckTxt = (await page.textContent('#sec-luck')) || '';
+  check('the luck section says it is head-to-head only', /head-to-head half only/.test(medLuckTxt), medLuckTxt.slice(0, 160));
+
+  const medStreaks = await page.$$eval('#sec-standings tbody tr', rs => rs.map(r => r.textContent));
+  const medStreakNums = (medStreaks.join(' ').match(/[WL](\d+)/g) || []).map(x => parseInt(x.slice(1)));
+  check('streak never exceeds weeks played in a median league', medStreakNums.every(n => n <= F.EXPECT.WEEKS_PLAYED), 'streaks: ' + medStreakNums.join(','));
+
+  // back to the normal league for anything after this
+  await page.goto(pageUrl, { waitUntil: 'domcontentloaded' });
+  await page.fill('#li', F.LEAGUE_ID);
+  await page.click('button:has-text("Load League")');
+  await page.waitForSelector('#dash:not(.hidden)', { timeout: 20000 });
+  await page.waitForTimeout(300);
 
   // --- other tabs must render too ---
   for (const [tab, sel, label] of [['Trades', '#sec-eval', 'Trade evaluator'], ['History', '#sec-champs', 'History']]) {

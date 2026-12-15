@@ -60,6 +60,9 @@ async function mockApi(page) {
   }));
   // Record what we actually ask FantasyCalc for. The values are only as right as the
   // league description we send, and that used to be hardcoded.
+  // The repo's real second-opinion.json is keyed by real Sleeper ids, which the
+  // fixture players are not, so serve the fixture's own copy instead.
+  await page.route('**/data/second-opinion.json', r => json(r, F.secondOpinion));
   const fcRequests = [];
   await page.route('**/api.fantasycalc.com/**', r => { fcRequests.push(r.request().url()); return json(r, F.fantasyCalc); });
   await page.route('**/api.sleeper.app/**', route => {
@@ -240,6 +243,48 @@ const run = async () => {
   await page.click('button:has-text("Load League")');
   await page.waitForSelector('#dash:not(.hidden)', { timeout: 20000 });
   await page.waitForTimeout(300);
+
+  // --- second opinion: opt-in, and honest about what it can't price ---
+  const ids = Object.keys(F.players);
+  const evalTrade = (aId, bId) => page.evaluate(([a, b]) => {
+    clearEvaluator();
+    addEvalPlayer('a', 'A side player', a, 0);
+    addEvalPlayer('b', 'B side player', b, 0);
+    evaluateTrade();
+  }, [aId, bId]);
+
+  await page.evaluate(() => switchTab('trades'));
+  await page.waitForTimeout(300);
+  await evalTrade(ids[2], ids[4]);
+  check('the grade box offers a second opinion', await page.isVisible('#so-cta button'), 'no CTA rendered');
+  check('nothing is fetched until it is asked for', await page.evaluate(() => secondOpinion === null), 'the file loaded without being asked');
+
+  // Same winner from both sources.
+  await page.click('#so-cta button');
+  await page.waitForSelector('.so-tag', { timeout: 5000 });
+  let soTxt = await page.textContent('#so-cta');
+  check('agreement is reported when both sources pick the same side', /Sources agree/.test(soTxt), soTxt.trim());
+
+  // The numbers stay behind a toggle, so the resting state is just the badge.
+  check('numbers are hidden until asked for', !(await page.isVisible('#so-detail')), 'detail was open by default');
+  await page.click('#so-toggle');
+  check('the toggle reveals both sources', await page.isVisible('#so-detail'), 'detail did not open');
+  const rows = await page.$$eval('#so-detail tbody tr', rs => rs.map(r => [...r.children].map(c => c.textContent.trim())));
+  check('both totals are shown side by side', rows.length === 2 && rows.every(r => r.length === 3), JSON.stringify(rows));
+
+  // p1 is deliberately cheap to DynastyProcess, so the two sources must disagree.
+  await evalTrade(ids[0], ids[1]);
+  await page.click('#so-cta button');
+  await page.waitForSelector('.so-tag', { timeout: 5000 });
+  soTxt = await page.textContent('#so-cta');
+  check('disagreement is reported, not smoothed over', /Sources split/.test(soTxt), soTxt.trim());
+
+  // An asset the second source doesn't price must never be silently counted as zero.
+  await evalTrade(F.UNPRICED_IDS[0], ids[3]);
+  await page.click('#so-cta button');
+  await page.waitForSelector('.so-tag', { timeout: 5000 });
+  soTxt = await page.textContent('#so-cta');
+  check('an unpriced asset is admitted rather than scored as zero', /Can't say|doesn't price/.test(soTxt), soTxt.trim());
 
   // --- other tabs must render too ---
   for (const [tab, sel, label] of [['Trades', '#sec-eval', 'Trade evaluator'], ['History', '#sec-champs', 'History']]) {

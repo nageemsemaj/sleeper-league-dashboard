@@ -351,6 +351,10 @@ table.ht tr:hover td{background:var(--card-h)}
 .so-detail th:first-child,.so-detail td:first-child{text-align:left}
 .so-detail th{color:var(--tm);font-weight:600;font-size:.72rem;text-transform:uppercase;letter-spacing:.03em}
 .so-note{margin-top:9px;font-size:.72rem;color:var(--tm);line-height:1.5}
+/* Accent purple on muted grey is barely readable at this size, so the credits are
+   underlined in the note's own colour rather than coloured in. */
+.so-note a{color:var(--ts);text-decoration:underline;text-underline-offset:2px}
+.so-note a:hover{color:var(--tp)}
 .eval-verdict{font-size:.88rem;color:var(--ts);margin-bottom:12px}
 .eval-scores{display:flex;gap:16px;justify-content:center;flex-wrap:wrap}
 .eval-score-item{font-size:.82rem;color:var(--ts)}
@@ -661,6 +665,7 @@ header h1{font-size:1.05rem}
         <div class="value-settings-left">
           <div class="value-settings-title" id="value-settings-title">Detecting format...</div>
           <div class="value-settings-sub">Values from <a href="https://fantasycalc.com" target="_blank" rel="noopener">FantasyCalc</a>, <span id="value-basis">sourced from real dynasty trades</span> · <span id="value-source-badge" class="value-source-badge vsb-fallback">Loading...</span></div>
+          <div class="value-settings-sub" style="margin-top:2px">Second opinion on trades from <a href="https://github.com/DynastyProcess/data" target="_blank" rel="noopener">DynastyProcess</a>, expert consensus rankings run through a value curve</div>
           <div class="value-settings-sub" style="margin-top:2px" id="pick-resolve-note">Pick slots resolved from real draft order where available</div>
         </div>
         <div class="toggle-group">
@@ -2067,6 +2072,11 @@ async function loadSecondOpinion(){
     .finally(()=>{soPending=null;});
   return soPending;
 }
+// The build script stamps the attribution into the data file, so the credit travels
+// with the values instead of being hardcoded somewhere that can drift out of date.
+const SO_FALLBACK={name:'DynastyProcess',url:'https://github.com/DynastyProcess/data'};
+function soSourceName(){return secondOpinion?.source?.name||SO_FALLBACK.name;}
+function soSourceUrl(){const u=secondOpinion?.source?.url;return (typeof u==='string'&&/^https:\/\//.test(u))?u:SO_FALLBACK.url;}
 // 0 is the 1QB column, 1 is superflex, matching the format toggle.
 function soIdx(){return sfFormat==='sf'?1:0;}
 function soAssetValue(a){
@@ -2118,24 +2128,24 @@ function renderSecondOpinion(){
   let tag,text;
   if(heavyGaps){
     tag=`<span class="so-tag so-partial">Can't say</span>`;
-    text=`DynastyProcess doesn't price ${v.missing.length} of these assets, so there's nothing solid to compare.`;
+    text=`${soSourceName()} doesn't price ${v.missing.length} of these assets, so there's nothing solid to compare.`;
   }else if(agrees){
     tag=`<span class="so-tag so-agree">Sources agree</span>`;
-    text=bothTied?`DynastyProcess calls it even too.`:`DynastyProcess also favors ${soWin}, at ${v.ratio.toFixed(2)}x against the ${lastEval.ratio.toFixed(2)}x here.`;
+    text=bothTied?`${soSourceName()} calls it even too.`:`${soSourceName()} also favors ${soWin}, at ${v.ratio.toFixed(2)}x against the ${lastEval.ratio.toFixed(2)}x here.`;
   }else{
     tag=`<span class="so-tag so-split">Sources split</span>`;
-    text=v.tied?`DynastyProcess calls it dead even.`
-               :`DynastyProcess favors ${soWin}${fcWin?`, not ${fcWin}`:''}, at ${v.ratio.toFixed(2)}x.`;
+    text=v.tied?`${soSourceName()} calls it dead even.`
+               :`${soSourceName()} favors ${soWin}${fcWin?`, not ${fcWin}`:''}, at ${v.ratio.toFixed(2)}x.`;
   }
   host.innerHTML=`<div class="so-line">${tag}<span>${text}</span>`+
     `<button class="so-more" id="so-toggle" onclick="toggleSecondOpinionDetail()">Show numbers</button></div>`+
     `<div class="so-detail hidden" id="so-detail">`+
-      `<table><thead><tr><th></th><th>FantasyCalc</th><th>DynastyProcess</th></tr></thead><tbody>`+
+      `<table><thead><tr><th></th><th>FantasyCalc</th><th>${soSourceName()}</th></tr></thead><tbody>`+
       `<tr><td>${lastEval.nameA} gives</td><td>${lastEval.givesA.toLocaleString()}</td><td>${v.A.total.toLocaleString()}</td></tr>`+
       `<tr><td>${lastEval.nameB} gives</td><td>${lastEval.givesB.toLocaleString()}</td><td>${v.B.total.toLocaleString()}</td></tr>`+
       `</tbody></table>`+
-      (v.missing.length?`<p class="so-note">Not priced by DynastyProcess: ${v.missing.slice(0,6).join(', ')}${v.missing.length>6?` and ${v.missing.length-6} more`:''}. Those are left out of its totals.</p>`:'')+
-      `<p class="so-note">The two aren't meant to match. FantasyCalc reads real dynasty trades; DynastyProcess runs expert consensus rankings through a value curve. Agreement is a sign of confidence, not of correctness. Values dated ${secondOpinion.scrapeDate||'recently'}.</p>`+
+      (v.missing.length?`<p class="so-note">Not priced by ${soSourceName()}: ${v.missing.slice(0,6).join(', ')}${v.missing.length>6?` and ${v.missing.length-6} more`:''}. Those are left out of its totals.</p>`:'')+
+      `<p class="so-note">The two aren't meant to match. <a href="https://fantasycalc.com" target="_blank" rel="noopener">FantasyCalc</a> reads real dynasty trades; <a href="${soSourceUrl()}" target="_blank" rel="noopener">${soSourceName()}</a> runs expert consensus rankings through a value curve. Agreement is a sign of confidence, not of correctness. Values dated ${secondOpinion.scrapeDate||'recently'}.</p>`+
     `</div>`;
 }
 function toggleSecondOpinionDetail(){
@@ -2148,7 +2158,7 @@ function toggleSecondOpinionDetail(){
 async function askSecondOpinion(){
   const host=document.getElementById('so-cta');
   if(!host)return;
-  host.innerHTML=`<button class="so-btn" disabled>Checking DynastyProcess...</button>`;
+  host.innerHTML=`<button class="so-btn" disabled>Checking ${soSourceName()}...</button>`;
   try{
     await loadSecondOpinion();
     renderSecondOpinion();

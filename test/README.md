@@ -53,6 +53,8 @@ week, one trade, one FAAB claim, a traded future pick, and a completed rookie dr
 | Agreement and disagreement both reported | a cross-check that only ever confirms |
 | Numbers stay behind a toggle | the badge growing into a table |
 | Unpriced assets are admitted, not zeroed | a missing player reading as a lopsided trade |
+| Both value sources carry a working link | a source doing real work going uncredited |
+| The DynastyProcess link is labelled, rel=noopener | an unlabelled or unsafe outbound link |
 
 ## Adding a case
 

@@ -45,6 +45,10 @@ week, one trade, one FAAB claim, a traded future pick, and a completed rookie dr
 | Playoff odds render in a median league | the section silently hiding itself |
 | Luck shows the head-to-head record | the median game inflating every luck number |
 | Streak <= weeks played in a median league | the live week creeping back into the streak |
+| A SUPER_FLEX slot is read as superflex | Sleeper's spelling drifting from what we match on |
+| numQbs / numTeams / ppr match the league | value requests hardcoded to one format |
+| Switching to 1QB refetches values | a format change only re-multiplying locally |
+| The screen states the pricing format | the label claiming a format we didn't ask for |
 
 ## Adding a case
 

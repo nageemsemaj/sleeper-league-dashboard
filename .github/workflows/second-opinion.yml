@@ -1,0 +1,38 @@
+name: Refresh second-opinion values
+
+# DynastyProcess refreshes weekly, so this does too. The job commits a ~10KB JSON
+# that the app fetches same-origin when someone asks for a second opinion, which
+# keeps the 2.6MB id crosswalk out of the browser entirely.
+on:
+  schedule:
+    - cron: '17 11 * * 2'   # Tuesdays, after DynastyProcess has published
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # The script fails loudly if DynastyProcess changes a column name or the pick
+      # label format, so a bad build never reaches users as quietly wrong values.
+      - name: Build values
+        run: node scripts/build-second-opinion.mjs
+
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- data/second-opinion.json; then
+            echo "No change in values; nothing to commit."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/second-opinion.json
+          git commit -m "Refresh second-opinion values from DynastyProcess"
+          git push

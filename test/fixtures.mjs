@@ -192,6 +192,33 @@ export const fantasyCalc = Object.keys(players).map((pid, i) => ({
   value: 9000 - i * 60
 }));
 
+// Second-opinion values, keyed by the same fixture player ids. Built so the suite can
+// exercise all three outcomes: a trade both sources read the same way, one they split
+// on, and one carrying an asset DynastyProcess doesn't price.
+//
+// FantasyCalc gives player i the value 9000 - i*60, so p1 > p2 > ... Here the first
+// two players are deliberately INVERTED relative to that, which is what makes a
+// split reachable.
+export const secondOpinion = (() => {
+  const ids = Object.keys(players);
+  const out = {};
+  ids.forEach((pid, i) => {
+    // every id except the last two, so there is always an unpriced asset to test with
+    if (i >= ids.length - 2) return;
+    const base = 9000 - i * 60;
+    out[pid] = i === 0 ? [3000, 3000] : [base, base];   // p1 is cheap to DynastyProcess
+  });
+  return {
+    generated: new Date().toISOString(),
+    scrapeDate: '2026-12-11',
+    source: { name: 'DynastyProcess', url: 'https://github.com/DynastyProcess/data' },
+    counts: { players: Object.keys(out).length, picks: 3 },
+    players: out,
+    picks: { '2026-1-early': [7000, 7400], '2026-1-mid': [5500, 5800], '2026-1-late': [4000, 4200] }
+  };
+})();
+export const UNPRICED_IDS = Object.keys(players).slice(-2);
+
 export const nflState = {
   week: WEEKS_PLAYED + 1,     // a LIVE week beyond what's been played
   season_type: 'regular',

@@ -49,6 +49,10 @@ week, one trade, one FAAB claim, a traded future pick, and a completed rookie dr
 | numQbs / numTeams / ppr match the league | value requests hardcoded to one format |
 | Switching to 1QB refetches values | a format change only re-multiplying locally |
 | The screen states the pricing format | the label claiming a format we didn't ask for |
+| Second opinion is offered but not fetched | a "light" feature loading data unasked |
+| Agreement and disagreement both reported | a cross-check that only ever confirms |
+| Numbers stay behind a toggle | the badge growing into a table |
+| Unpriced assets are admitted, not zeroed | a missing player reading as a lopsided trade |
 
 ## Adding a case
 
@@ -56,6 +60,11 @@ Prefer asserting something a **user would notice**. The column-visibility checks
 because a CSS rule once hid the Luck column on phones, which no logic test would have
 found. The playoff-odds width check exists for the same reason: the Status tag is the
 point of that table, and it was scrolling off a phone screen while every logic test passed.
+
+`data/second-opinion.json` in the repo is keyed by real Sleeper ids, so the suite
+serves `fixtures.secondOpinion` instead, keyed by the fixture's own player ids. The
+first fixture player is deliberately priced far below its FantasyCalc value, which is
+what makes a genuine source disagreement reachable in a test.
 
 The suite loads **two** leagues: the normal one, and `MEDIAN_LEAGUE_ID`, the same
 league with Sleeper's "Extra Game Each Week Against League Median" turned on. In that

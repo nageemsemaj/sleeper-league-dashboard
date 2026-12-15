@@ -2,7 +2,7 @@
 // Strategy: cache the app SHELL only (html/manifest/icons/Chart.js).
 // Sleeper + FantasyCalc API calls are NEVER cached here, league data must stay fresh.
 // Bump CACHE_VERSION on every deploy so clients pick up the new shell.
-const CACHE_VERSION = 'ledger-shell-v21';
+const CACHE_VERSION = 'ledger-shell-v22';
 const SHELL = [
   './',
   './index.html',
@@ -54,6 +54,24 @@ self.addEventListener('fetch', event => {
           return res;
         })
         .catch(() => caches.match('./index.html').then(r => r || Response.error()))
+    );
+    return;
+  }
+
+  // The second-opinion values are rebuilt weekly in CI. Cache-first would pin whatever
+  // copy a device saw first and never show a refresh, so this one goes network-first
+  // with the cache kept purely as an offline fallback.
+  if (/second-opinion\.json$/.test(new URL(req.url).pathname)) {
+    event.respondWith(
+      fetch(req, { cache: 'no-cache' })
+        .then(res => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_VERSION).then(c => c.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then(r => r || Response.error()))
     );
     return;
   }

@@ -49,6 +49,8 @@ function serve() {
 
 const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
+// Returns the list of FantasyCalc request URLs, so the caller can assert on what we
+// actually asked for.
 async function mockApi(page) {
   // Chart.js comes from a CDN. Stub it so the test needs no network and never fails
   // for a reason that has nothing to do with this app.
@@ -56,7 +58,10 @@ async function mockApi(page) {
     status: 200, contentType: 'text/javascript',
     body: 'window.Chart=function(){return{destroy:function(){},update:function(){}}};'
   }));
-  await page.route('**/api.fantasycalc.com/**', r => json(r, F.fantasyCalc));
+  // Record what we actually ask FantasyCalc for. The values are only as right as the
+  // league description we send, and that used to be hardcoded.
+  const fcRequests = [];
+  await page.route('**/api.fantasycalc.com/**', r => { fcRequests.push(r.request().url()); return json(r, F.fantasyCalc); });
   await page.route('**/api.sleeper.app/**', route => {
     const u = new URL(route.request().url()).pathname;
     let m;
@@ -75,6 +80,7 @@ async function mockApi(page) {
     if ((m = u.match(/\/league\/(\d+)$/))) return json(route, m[1] === F.PREV_LEAGUE_ID ? F.prevLeague : m[1] === F.MEDIAN_LEAGUE_ID ? F.medianLeague : F.league);
     return json(route, {});
   });
+  return fcRequests;
 }
 
 const run = async () => {
@@ -87,7 +93,7 @@ const run = async () => {
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 
-  await mockApi(page);
+  const fcRequests = await mockApi(page);
   const pageUrl = `http://127.0.0.1:${port}/index.html`;
   await page.goto(pageUrl, { waitUntil: 'domcontentloaded' });
 
@@ -150,6 +156,36 @@ const run = async () => {
     check('the divisional assumption is stated on screen', /divisions/.test(poTxt) && /top \d+ overall/.test(poTxt), poTxt.slice(0, 120));
     check('the tiebreaker is stated on screen', /wins, then points for/.test(poTxt), poTxt.slice(0, 120));
   }
+
+  // --- value requests must describe THIS league, not a hardcoded one ---
+  const fcParams = u => Object.fromEntries(new URL(u).searchParams);
+  check('values were requested from FantasyCalc', fcRequests.length > 0, 'no request was made');
+  if (fcRequests.length) {
+    const q = fcParams(fcRequests[fcRequests.length - 1]);
+    const rp = F.league.roster_positions || [];
+    // The fixture roster carries a SUPER_FLEX slot, which is how Sleeper spells it.
+    const expectSF = rp.includes('SUPER_FLEX') || rp.includes('SF') || rp.filter(p => p === 'QB').length > 1;
+    check('a SUPER_FLEX slot is read as superflex', expectSF && (await page.textContent('#league-format-row')).includes('Superflex'), 'format row: ' + (await page.textContent('#league-format-row')).trim());
+    check('numTeams matches the league', Number(q.numTeams) === F.EXPECT.TEAMS, `asked for numTeams=${q.numTeams}, league has ${F.EXPECT.TEAMS}`);
+    check('ppr matches the league scoring', Number(q.ppr) === F.league.scoring_settings.rec, `asked for ppr=${q.ppr}, league is ${F.league.scoring_settings.rec}`);
+    check('numQbs matches the detected format', Number(q.numQbs) === (expectSF ? 2 : 1), `asked for numQbs=${q.numQbs}, league is ${expectSF ? 'superflex' : '1QB'}`);
+  }
+
+  // Switching the QB format changes which values are correct, so it has to go back to
+  // the API. Previously it only re-applied a local multiplier to QBs, leaving every
+  // other position priced for the wrong format.
+  // The buttons live in the collapsed value-settings panel, so drive the handler
+  // directly rather than depending on that panel being open.
+  const before = fcRequests.length;
+  await page.evaluate(() => setSFFormat('1qb'));
+  await page.waitForTimeout(800);
+  check('switching to 1QB refetches values', fcRequests.length > before, 'no new request: the format switch only re-multiplied locally');
+  if (fcRequests.length > before) {
+    const q2 = fcParams(fcRequests[fcRequests.length - 1]);
+    check('the refetch asks for 1QB values', Number(q2.numQbs) === 1, `asked for numQbs=${q2.numQbs}`);
+  }
+  const basis = (await page.textContent('#value-basis')) || '';
+  check('the screen states which format the values are priced for', /1QB/.test(basis) && new RegExp(String(F.EXPECT.TEAMS)).test(basis), basis.trim());
 
   // --- median leagues: two results a week must not be read as two weeks ---
   // Every bug this guards against was live at once: the odds section vanished, luck

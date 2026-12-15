@@ -695,13 +695,26 @@ const FC_CACHE_KEY='sl_fc_values_v2';
 // heavily (isDynasty=true); redraft values this-season production (isDynasty=false).
 // Chopped has trades disabled so it never shows values, but we still pick a sane default.
 function fcIsDynasty(){return leagueType==='dynasty'||leagueType==='keeper';}
-function fcUrl(){return `https://api.fantasycalc.com/values/current?isDynasty=${fcIsDynasty()}&numQbs=2&numTeams=12&ppr=0.5`;}
-function fcCacheKey(){return FC_CACHE_KEY+'_'+(fcIsDynasty()?'dyn':'red');}
+// FantasyCalc scales every position to the league you ask about, so these have to
+// describe the real league. They used to be hardcoded to superflex / 12 teams / half
+// PPR for everyone, and a flat QB multiplier was applied afterwards to approximate
+// 1QB. That approximation only touched QBs, but switching to 1QB moves every position:
+// measured against the live API, QB 0.53x, RB 1.08x, WR 0.99x, TE 0.90x, picks 0.95x.
+// So a 1QB league was reading RBs ~7% light, TEs ~11% heavy and picks ~5% heavy, which
+// compounds across a multi-asset trade.
+function fcNumQbs(){return sfFormat==='sf'?2:1;}
+function fcNumTeams(){const n=S.league?.total_rosters;return (n>=4&&n<=32)?n:12;}
+function fcPpr(){const r=S.league?.scoring_settings?.rec;return (typeof r==='number'&&r>=0&&r<=2)?r:0.5;}
+function fcUrl(){return `https://api.fantasycalc.com/values/current?isDynasty=${fcIsDynasty()}&numQbs=${fcNumQbs()}&numTeams=${fcNumTeams()}&ppr=${fcPpr()}`;}
+function fcCacheKey(){return `${FC_CACHE_KEY}_${fcIsDynasty()?'dyn':'red'}_q${fcNumQbs()}_t${fcNumTeams()}_p${fcPpr()}`;}
 const DRAFT_CACHE_KEY='sl_draft_slots_v3';
 
 let tePremium='off',sfFormat='sf';
 const TE_MULT={off:1.0,plus:1.2,plusplus:1.4};
-const QB_MULT={sf:1.0,'1qb':0.55};
+// FantasyCalc has no TE-premium parameter (teMultiplier, tePremium, numTes and teMult
+// were all tested against the live API and changed nothing), so this stays an estimate
+// of ours and is labelled as one on screen.
+const QB_MULT={sf:1.0,'1qb':0.55};  // retained only for the offline fallback table
 let valuesBySleeperId={};
 let valueSource='fallback';
 let leagueType='redraft';
@@ -737,12 +750,28 @@ async function loadValues(){
   try{const res=await fetch(fcUrl());if(!res.ok)throw new Error('FantasyCalc '+res.status);const data=await res.json();const map={};data.forEach(row=>{const sid=row.player?.sleeperId;if(!sid)return;map[sid]={value:row.value||0,position:row.player?.position||'',name:row.player?.name||''};});if(!Object.keys(map).length)throw new Error('empty');valuesBySleeperId=map;valueSource='live';try{localStorage.setItem(ck,JSON.stringify({date:todayStr(),map}))}catch(e){}}catch(e){valuesBySleeperId={};valueSource='fallback';}
 }
 function todayStr(){const d=new Date();return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;}
-function applyMultiplier(base,pos){const isQB=pos==='QB';const isTE=pos==='TE';if(isQB)return Math.round(base*QB_MULT[sfFormat]);if(isTE)return Math.round(base*TE_MULT[tePremium]);return Math.round(base);}
+function applyMultiplier(base,pos){
+  // Live values already come scaled for the league's QB count, so no QB adjustment is
+  // applied to them. The offline fallback table is superflex-shaped, so that one still
+  // needs it.
+  if(pos==='QB'&&valueSource==='fallback')return Math.round(base*QB_MULT[sfFormat]);
+  if(pos==='TE')return Math.round(base*TE_MULT[tePremium]);
+  return Math.round(base);
+}
 function getPlayerValueById(sleeperId){if(!sleeperId)return 0;const entry=valuesBySleeperId[sleeperId];if(entry)return applyMultiplier(entry.value,entry.position);const pos=S.players[sleeperId]?.position||'';return applyMultiplier(POS_FLOOR[pos]||800,pos);}
 function getPlayerValue(nameOrId){if(!nameOrId)return 0;if(valuesBySleeperId[nameOrId]||S.players[nameOrId])return getPlayerValueById(nameOrId);const name=nameOrId;const pid=Object.keys(S.players||{}).find(id=>S.players[id]?.full_name===name);if(pid&&valueSource!=='fallback')return getPlayerValueById(pid);if(FALLBACK_BASE[name]){const pos=pid?S.players[pid]?.position:'';return applyMultiplier(FALLBACK_BASE[name],pos);}const pos=pid?S.players[pid]?.position:'';return applyMultiplier(POS_FLOOR[pos]||800,pos);}
 function nameMatchesQuery(name,q){const parts=name.toLowerCase().split(/[\s'.]+/);return parts.some(p=>p.startsWith(q));}
+// Sleeper spells the superflex slot "SUPER_FLEX" in roster_positions. Every detection
+// site here used to test for "SF", which never matches, so every superflex league was
+// read as 1QB. That mislabelled the format row AND applied the 1QB QB discount to
+// superflex-priced values, leaving QBs at roughly half their real worth in the most
+// common dynasty format. "SF" and "QB/WR/RB/TE" are kept as tolerant extras.
+function isSuperflexRoster(rp){
+  const r=rp||[];
+  return r.includes('SUPER_FLEX')||r.includes('SF')||r.includes('QB/WR/RB/TE')||r.filter(p=>p==='QB').length>1;
+}
 function detectTEPremium(league){const ss=league?.scoring_settings||{};const rp=league?.roster_positions||[];const recBase=ss.rec||0;const bonusRecTE=ss.bonus_rec_te||0;const recTE=ss.rec_te||0;const tePremiumPoints=bonusRecTE+(recTE>recBase?recTE-recBase:0);const teStarts=rp.filter(p=>p==='TE').length;if(teStarts>=2||tePremiumPoints>1)return'plusplus';if(tePremiumPoints>0||teStarts>1)return'plus';return'off';}
-function detectFormats(league){const rp=league?.roster_positions||[];const isSF=rp.includes('SF')||rp.filter(p=>p==='QB').length>1;return{sf:isSF?'sf':'1qb',te:detectTEPremium(league)};}
+function detectFormats(league){const rp=league?.roster_positions||[];const isSF=isSuperflexRoster(rp);return{sf:isSF?'sf':'1qb',te:detectTEPremium(league)};}
 // Playoff + consolation brackets, fetched once per league and reused. getChampionRosterId
 // already hit winners_bracket; this keeps both brackets instead of discarding them.
 const bracketCache={};
@@ -829,11 +858,28 @@ function resolvePickPlayer(season,round,col){
   if(!name)return null;
   return{pid,name,val:getPlayerValueById(pid)};
 }
-function setSFFormat(val){sfFormat=val;['sf','1qb'].forEach(v=>document.getElementById(`sf-btn-${v}`).classList.toggle('active',v===val));updateValueSettingsTitle();if(window._allGradedTrades){renderTradeGrades();renderManagerProfiles(window._allGradedTrades);}refreshEvalUI();}
-function setTEPremium(val){tePremium=val;['off','plus','plusplus'].forEach(v=>document.getElementById(`te-btn-${v}`).classList.toggle('active',v===val));updateValueSettingsTitle();if(window._allGradedTrades){renderTradeGrades();renderManagerProfiles(window._allGradedTrades);}refreshEvalUI();}
-function updateValueSettingsTitle(){const rec=S.league?.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const sfLabel=sfFormat==='sf'?'Superflex':'1QB';const teLabel=tePremium==='off'?'Standard TE':tePremium==='plus'?'TE+':'TE++';document.getElementById('value-settings-title').textContent=`${sfLabel} · ${scoring} · ${teLabel}`;const vb=document.getElementById('value-basis');if(vb)vb.textContent=fcIsDynasty()?'sourced from real dynasty trades':'sourced from real redraft trades';const badge=document.getElementById('value-source-badge');if(badge){if(valueSource==='live'){badge.className='value-source-badge vsb-live';badge.textContent='● Live values (updated today)';}else if(valueSource==='cached'){badge.className='value-source-badge vsb-live';badge.textContent='● Live values (cached today)';}else{badge.className='value-source-badge vsb-fallback';badge.textContent='⚠ Offline estimates';}}}
+// Everything that puts a player value on screen. TE premium is still a local
+// multiplier so it can re-render straight away; QB count now changes what we ask
+// FantasyCalc for, so that one has to go back to the network first.
+function rerenderValues(){
+  if(window._allGradedTrades){safeRender(renderTradeGrades,'Trade grades');safeRender(()=>renderManagerProfiles(window._allGradedTrades),'Manager profiles');}
+  safeRender(refreshEvalUI,'Trade evaluator');
+  if(document.getElementById('waiver-wrap'))safeRender(renderWaivers,'Waivers');
+}
+async function setSFFormat(val){
+  if(sfFormat===val)return;
+  sfFormat=val;
+  ['sf','1qb'].forEach(v=>document.getElementById(`sf-btn-${v}`).classList.toggle('active',v===val));
+  const badge=document.getElementById('value-source-badge');
+  if(badge){badge.className='value-source-badge vsb-fallback';badge.textContent='Reloading values...';}
+  try{await loadValues();}catch(e){}
+  updateValueSettingsTitle();
+  rerenderValues();
+}
+function setTEPremium(val){tePremium=val;['off','plus','plusplus'].forEach(v=>document.getElementById(`te-btn-${v}`).classList.toggle('active',v===val));updateValueSettingsTitle();rerenderValues();}
+function updateValueSettingsTitle(){const rec=S.league?.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const sfLabel=sfFormat==='sf'?'Superflex':'1QB';const teLabel=tePremium==='off'?'Standard TE':tePremium==='plus'?'TE+':'TE++';document.getElementById('value-settings-title').textContent=`${sfLabel} · ${scoring} · ${teLabel}`;const vb=document.getElementById('value-basis');if(vb){const basis=fcIsDynasty()?'real dynasty trades':'real redraft trades';const fmt=`${fcNumTeams()}-team, ${fcNumQbs()===2?'superflex':'1QB'}, ${fcPpr()} PPR`;vb.innerHTML=`sourced from ${basis}, priced for <strong>${fmt}</strong>${tePremium!=='off'?' · TE premium is our own estimate, FantasyCalc does not price it':''}`;}const badge=document.getElementById('value-source-badge');if(badge){if(valueSource==='live'){badge.className='value-source-badge vsb-live';badge.textContent='● Live values (updated today)';}else if(valueSource==='cached'){badge.className='value-source-badge vsb-live';badge.textContent='● Live values (cached today)';}else{badge.className='value-source-badge vsb-fallback';badge.textContent='⚠ Offline estimates';}}}
 
-function renderLeagueFormatRow(){const l=S.league;if(!l)return;const rp=l.roster_positions||[];const rec=l.scoring_settings?.rec;const isSF=rp.includes('SF')||rp.filter(p=>p==='QB').length>1;const te=detectTEPremium(l);const pills=[];if(rec===1)pills.push(`<span class="lf-pill lf-ppr">Full PPR</span>`);else if(rec===.5)pills.push(`<span class="lf-pill lf-ppr">Half PPR</span>`);else pills.push(`<span class="lf-pill lf-std">Standard</span>`);pills.push(isSF?`<span class="lf-pill lf-sf">Superflex</span>`:`<span class="lf-pill lf-1qb">1QB</span>`);if(te==='plusplus')pills.push(`<span class="lf-pill lf-te">TE++</span>`);else if(te==='plus')pills.push(`<span class="lf-pill lf-te">TE+</span>`);if(medianOn)pills.push(`<span class="lf-pill lf-median" title="Every team plays a second game each week against the league median, so records run to two results per week.">Median game</span>`);document.getElementById('league-format-row').innerHTML=`<span class="lf-label">Format</span>${pills.join('')}`;}
+function renderLeagueFormatRow(){const l=S.league;if(!l)return;const rp=l.roster_positions||[];const rec=l.scoring_settings?.rec;const isSF=isSuperflexRoster(rp);const te=detectTEPremium(l);const pills=[];if(rec===1)pills.push(`<span class="lf-pill lf-ppr">Full PPR</span>`);else if(rec===.5)pills.push(`<span class="lf-pill lf-ppr">Half PPR</span>`);else pills.push(`<span class="lf-pill lf-std">Standard</span>`);pills.push(isSF?`<span class="lf-pill lf-sf">Superflex</span>`:`<span class="lf-pill lf-1qb">1QB</span>`);if(te==='plusplus')pills.push(`<span class="lf-pill lf-te">TE++</span>`);else if(te==='plus')pills.push(`<span class="lf-pill lf-te">TE+</span>`);if(medianOn)pills.push(`<span class="lf-pill lf-median" title="Every team plays a second game each week against the league median, so records run to two results per week.">Median game</span>`);document.getElementById('league-format-row').innerHTML=`<span class="lf-label">Format</span>${pills.join('')}`;}
 
 function ordinal(n){if(!n&&n!==0)return'?';const s=['th','st','nd','rd'];const v=n%100;return n+(s[(v-20)%10]||s[v]||s[0]);}
 function pickValue(year,round,tier){const offset=Math.max(0,parseInt(year)-CUR_YEAR);const base={1:{early:7100,mid:5600,late:4000},2:{early:3200,mid:2400,late:1800},3:{early:1600,mid:1200,late:900},4:{early:900,mid:700,late:500}};const decay=[1,.78,.58,.42];return Math.round((base[parseInt(round)]?.[tier]||600)*(decay[offset]||.35));}
@@ -969,7 +1015,7 @@ async function loadPlayers(){const c=localStorage.getItem(PLAYER_CACHE_KEY);if(c
 async function handleUser(){const u=document.getElementById('ui').value.trim();if(!u)return setErr('Please enter a Sleeper username.');clearErr();lbl('Looking up user...');try{const user=await api('/user/'+u);if(!user||!user.user_id)throw new Error('User not found.');lbl('Fetching leagues...');const leagues=await api('/user/'+user.user_id+'/leagues/nfl/'+SEASON);if(!leagues||!leagues.length)throw new Error('No leagues found for this user this season.');showPicker(u,leagues);}catch(e){hideLoad();setErr(e.message||'Something went wrong.');show('entry');}}
 async function handleLeague(){const id=document.getElementById('li').value.trim();if(!id)return setErr('Please enter a League ID.');clearErr();await loadDash(id);}
 
-function showPicker(u,leagues){hide('entry');hide('loading');document.getElementById('pu').textContent=u+"'s Leagues";const ll=document.getElementById('ll');ll.innerHTML='';leagues.forEach(l=>{const c=document.createElement('div');c.className='lcard';const rp=l.roster_positions||[];const isSF=rp.includes('SF')||rp.filter(p=>p==='QB').length>1;const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const te=detectTEPremium(l);const teStr=te==='plusplus'?' · TE++':te==='plus'?' · TE+':'';const lt=detectLeagueType(l);const badge=`<span class="lbadge ${typeBadgeClass(lt)}">${typeLabel(lt)}</span>`;c.innerHTML=`<div style="display:flex;align-items:center"><div><div class="ln">${l.name}</div><div class="lm">${l.total_rosters} teams · ${scoring} · ${isSF?'Superflex':'1QB'}${teStr} · ${l.season}</div></div>${badge}</div><span style="color:var(--tm);font-size:1.1rem">›</span>`;c.onclick=()=>loadDash(l.league_id);ll.appendChild(c);});show('picker');}
+function showPicker(u,leagues){hide('entry');hide('loading');document.getElementById('pu').textContent=u+"'s Leagues";const ll=document.getElementById('ll');ll.innerHTML='';leagues.forEach(l=>{const c=document.createElement('div');c.className='lcard';const rp=l.roster_positions||[];const isSF=isSuperflexRoster(rp);const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const te=detectTEPremium(l);const teStr=te==='plusplus'?' · TE++':te==='plus'?' · TE+':'';const lt=detectLeagueType(l);const badge=`<span class="lbadge ${typeBadgeClass(lt)}">${typeLabel(lt)}</span>`;c.innerHTML=`<div style="display:flex;align-items:center"><div><div class="ln">${l.name}</div><div class="lm">${l.total_rosters} teams · ${scoring} · ${isSF?'Superflex':'1QB'}${teStr} · ${l.season}</div></div>${badge}</div><span style="color:var(--tm);font-size:1.1rem">›</span>`;c.onclick=()=>loadDash(l.league_id);ll.appendChild(c);});show('picker');}
 
 async function loadDash(id){
   hide('entry');hide('picker');lbl('Loading NFL state...');
@@ -2079,7 +2125,7 @@ function renderPredraftActivity(){
 }
 function phaseLabel(){const t=S.seasonType||'regular';if(t==='pre')return'Preseason';if(t==='off')return'Offseason';if(t==='post')return'Playoffs';return'Week '+S.week;}
 function phaseSubLabel(){const t=S.seasonType||'regular';return(t==='pre'||t==='off')?'NFL Status':'Current Week';}
-function renderSnap(){const l=S.league,rp=l.roster_positions||[];const isSF=rp.includes('SF')||rp.filter(p=>p==='QB').length>1;const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const te=detectTEPremium(l);const teStr=te==='plusplus'?' · TE++':te==='plus'?' · TE+':'';const fmt=`${isSF?'SF':'1QB'} · ${scoring}${teStr}`;const stats=[{l:'Teams',v:l.total_rosters},{l:phaseSubLabel(),v:phaseLabel()},{l:'Format',v:fmt}];if(leagueType==='chopped'){const alive=S.rosters.filter(r=>!isEliminated(r)).length;stats.push({l:'Still Alive',v:alive+' / '+l.total_rosters});stats.push({l:'Chopped',v:(l.total_rosters-alive)});}else{stats.push({l:'Playoff Spots',v:l.settings?.playoff_teams||'?'});stats.push({l:'Season',v:l.season});}document.getElementById('snap').innerHTML=stats.map(s=>`<div class="sc"><div class="sv" style="font-size:${s.l==='Format'?'.88rem':'1.5rem'}">${s.v}</div><div class="sl">${s.l}</div></div>`).join('');}
+function renderSnap(){const l=S.league,rp=l.roster_positions||[];const isSF=isSuperflexRoster(rp);const rec=l.scoring_settings?.rec;const scoring=rec===1?'Full PPR':rec===.5?'Half PPR':'Standard';const te=detectTEPremium(l);const teStr=te==='plusplus'?' · TE++':te==='plus'?' · TE+':'';const fmt=`${isSF?'SF':'1QB'} · ${scoring}${teStr}`;const stats=[{l:'Teams',v:l.total_rosters},{l:phaseSubLabel(),v:phaseLabel()},{l:'Format',v:fmt}];if(leagueType==='chopped'){const alive=S.rosters.filter(r=>!isEliminated(r)).length;stats.push({l:'Still Alive',v:alive+' / '+l.total_rosters});stats.push({l:'Chopped',v:(l.total_rosters-alive)});}else{stats.push({l:'Playoff Spots',v:l.settings?.playoff_teams||'?'});stats.push({l:'Season',v:l.season});}document.getElementById('snap').innerHTML=stats.map(s=>`<div class="sc"><div class="sv" style="font-size:${s.l==='Format'?'.88rem':'1.5rem'}">${s.v}</div><div class="sl">${s.l}</div></div>`).join('');}
 // ══════════ Playoff odds & scenarios ══════════
 // Sleeper returns matchup PAIRINGS for unplayed weeks (points 0), so the remaining
 // schedule is known exactly. What isn't known is how teams will score, so only that

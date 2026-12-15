@@ -286,6 +286,17 @@ const run = async () => {
   soTxt = await page.textContent('#so-cta');
   check('an unpriced asset is admitted rather than scored as zero', /Can't say|doesn't price/.test(soTxt), soTxt.trim());
 
+  // Both sources are credited with a working link, not just named. The second source
+  // is doing real work in the verdict, so it gets the same visibility as the first.
+  const links = await page.$$eval('a[href]', as => as.map(a => a.getAttribute('href')));
+  check('FantasyCalc is linked', links.some(h => /fantasycalc\.com/.test(h)), links.join(' '));
+  check('DynastyProcess is linked', links.some(h => /DynastyProcess/i.test(h)), links.join(' '));
+  const dpLinks = await page.$$eval('a[href*="DynastyProcess"]', as => as.map(a => ({ text: a.textContent.trim(), rel: a.getAttribute('rel'), target: a.getAttribute('target') })));
+  check('the DynastyProcess link is labelled and safe to open', dpLinks.length > 0 && dpLinks.every(l => l.text && /noopener/.test(l.rel || '') && l.target === '_blank'), JSON.stringify(dpLinks));
+  // The credit sits next to the FantasyCalc one, so it is visible without opening a trade.
+  const credits = await page.$$eval('.value-settings-sub', ds => ds.map(d => d.textContent.trim()));
+  check('the second source is credited outside the trade panel', credits.some(c => /DynastyProcess/.test(c)), credits.join(' | '));
+
   // --- other tabs must render too ---
   for (const [tab, sel, label] of [['Trades', '#sec-eval', 'Trade evaluator'], ['History', '#sec-champs', 'History']]) {
     await page.click(`button.tab:has-text("${tab}")`);

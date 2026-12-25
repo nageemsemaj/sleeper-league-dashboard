@@ -143,24 +143,65 @@ export const prevLeague = {
   metadata: { latest_league_winner_roster_id: '1' }
 };
 
+const NEXT_SEASON = String(new Date().getFullYear() + 1);
 export function transactions(week) {
   if (week === 1) {
     return [
-      { type: 'trade', status: 'complete', created: Date.now() - 9e6, leg: 1,
+      { type: 'trade', status: 'complete', created: Date.now() - 9e6, status_updated: Date.now() - 9e6, leg: 1,
         roster_ids: [1, 2], adds: { p1: 2, p11: 1 }, drops: { p1: 1, p11: 2 },
-        draft_picks: [{ season: String(new Date().getFullYear() + 1), round: 1, roster_id: 2, owner_id: 1, previous_owner_id: 2 }],
+        draft_picks: [{ season: NEXT_SEASON, round: 1, roster_id: 2, owner_id: 1, previous_owner_id: 2 }],
         waiver_budget: [] },
       { type: 'waiver', status: 'complete', created: Date.now() - 8e6, leg: 1,
         roster_ids: [3], adds: { p30: 3 }, drops: null, draft_picks: [],
         settings: { waiver_bid: 25 } }
     ];
   }
+  // Roster 2's next 1st changes hands three more times, so the suite has a pick with
+  // an actual life rather than a single hop. Week 5 also carries a no-op row (same
+  // roster on both sides), which Sleeper really does emit and which must not count.
+  if (week === 4) {
+    return [
+      { type: 'trade', status: 'complete', created: Date.now() - 7e6, status_updated: Date.now() - 7e6, leg: 4,
+        roster_ids: [1, 3], adds: { p12: 1 }, drops: { p12: 3 },
+        draft_picks: [{ season: NEXT_SEASON, round: 1, roster_id: 2, owner_id: 3, previous_owner_id: 1 }],
+        waiver_budget: [] }
+    ];
+  }
+  if (week === 5) {
+    return [
+      { type: 'trade', status: 'complete', created: Date.now() - 6e6, status_updated: Date.now() - 6e6, leg: 5,
+        roster_ids: [3, 3], adds: {}, drops: null,
+        draft_picks: [{ season: NEXT_SEASON, round: 1, roster_id: 2, owner_id: 3, previous_owner_id: 3 }],
+        waiver_budget: [] }
+    ];
+  }
+  if (week === 6) {
+    return [
+      { type: 'trade', status: 'complete', created: Date.now() - 5e6, status_updated: Date.now() - 5e6, leg: 6,
+        roster_ids: [3, 4], adds: { p13: 3 }, drops: { p13: 4 },
+        draft_picks: [{ season: NEXT_SEASON, round: 1, roster_id: 2, owner_id: 4, previous_owner_id: 3 },
+                      { season: NEXT_SEASON, round: 3, roster_id: 4, owner_id: 3, previous_owner_id: 4 }],
+        waiver_budget: [{ receiver: 4, amount: 12 }] },
+      // A pick whose trail stops short of where Sleeper says it sits now, so the
+      // "a trade is missing" warning has something to fire on.
+      { type: 'trade', status: 'complete', created: Date.now() - 4e6, status_updated: Date.now() - 4e6, leg: 6,
+        roster_ids: [5, 6], adds: { p14: 5 }, drops: { p14: 6 },
+        draft_picks: [{ season: NEXT_SEASON, round: 2, roster_id: 5, owner_id: 6, previous_owner_id: 5 }],
+        waiver_budget: [] }
+    ];
+  }
   return [];
 }
 
+// Sleeper's own answer for where each traded pick sits now. The 2nd deliberately
+// disagrees with the trade trail above, which is how a missing trade would look.
 export const tradedPicks = [
-  { season: String(new Date().getFullYear() + 1), round: 1, roster_id: 2, previous_owner_id: 2, owner_id: 1 }
+  { season: NEXT_SEASON, round: 1, roster_id: 2, previous_owner_id: 3, owner_id: 4 },
+  { season: NEXT_SEASON, round: 3, roster_id: 4, previous_owner_id: 4, owner_id: 3 },
+  { season: NEXT_SEASON, round: 2, roster_id: 5, previous_owner_id: 6, owner_id: 7 }
 ];
+export const JOURNEY_PICK = { season: NEXT_SEASON, round: 1, orig: 2, hops: 3, endsAt: 4 };
+export const MISMATCH_PICK = { season: NEXT_SEASON, round: 2, orig: 5 };
 
 export const drafts = [{
   draft_id: 'd1', season: String(new Date().getFullYear()), status: 'complete',

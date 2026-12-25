@@ -71,7 +71,9 @@ async function mockApi(page) {
     if (u.endsWith('/state/nfl')) return json(route, F.nflState);
     if (u.endsWith('/players/nfl')) return json(route, F.players);
     if ((m = u.match(/\/league\/(\d+)\/matchups\/(\d+)$/))) return json(route, F.matchups(+m[2]));
-    if ((m = u.match(/\/league\/(\d+)\/transactions\/(\d+)$/))) return json(route, F.transactions(+m[2]));
+    // Only the league under test has these trades. Serving them for the previous
+    // league too would replay the same pick hops and double every chain.
+    if ((m = u.match(/\/league\/(\d+)\/transactions\/(\d+)$/))) return json(route, m[1] === F.PREV_LEAGUE_ID ? [] : F.transactions(+m[2]));
     if ((m = u.match(/\/league\/(\d+)\/rosters$/))) return json(route, m[1] === F.MEDIAN_LEAGUE_ID ? F.medianRosters : F.rosters);
     if (u.match(/\/league\/\d+\/users$/)) return json(route, F.users);
     if (u.match(/\/league\/\d+\/traded_picks$/)) return json(route, F.tradedPicks);
@@ -296,6 +298,45 @@ const run = async () => {
   // The credit sits next to the FantasyCalc one, so it is visible without opening a trade.
   const credits = await page.$$eval('.value-settings-sub', ds => ds.map(d => d.textContent.trim()));
   check('the second source is credited outside the trade panel', credits.some(c => /DynastyProcess/.test(c)), credits.join(' | '));
+
+  // --- pick journey: a pick's chain of custody, rebuilt from trades ---
+  await page.evaluate(() => switchTab('trades'));
+  await page.waitForTimeout(300);
+  const J = F.JOURNEY_PICK;
+  const openJourney = (pick) => page.evaluate(p => openPickJourney(p.season, p.round, p.orig), pick);
+
+  await openJourney(J);
+  await page.waitForSelector('#pj-ov:not(.hidden) .pj-track, #pj-ov:not(.hidden) .pj-empty', { timeout: 15000 });
+  const hops = await page.$$eval('#pj-ov .pj-hop:not(.pj-last)', hs => hs.length);
+  // Three real trades move this pick; a fourth row has the same roster on both sides,
+  // which Sleeper emits as bookkeeping and which must not be shown as a hop.
+  check('every real hop is shown, and the no-op row is not', hops === J.hops, `showed ${hops} hops, expected ${J.hops}`);
+  const jTxt = (await page.textContent('#pj-ov')) || '';
+  check('the chain is ordered oldest first', /week 1[\s\S]*week 4[\s\S]*week 6/.test(jTxt), jTxt.replace(/\s+/g, ' ').slice(0, 220));
+  check('the original owner is named', /Originally/.test(jTxt), jTxt.slice(0, 120));
+  check('the hop count is stated', new RegExp(`${J.hops} hops`).test(jTxt), jTxt.slice(0, 160));
+  // The trail ends where Sleeper says the pick sits, so no warning is due.
+  check('a complete chain is not flagged as missing a trade', !/don't account for/.test(jTxt), jTxt.replace(/\s+/g, ' ').slice(0, 220));
+  check('what else was in the trade is shown', /with |for /.test(jTxt), jTxt.replace(/\s+/g, ' ').slice(0, 220));
+
+  await page.click('#pj-ov .mcl');
+  check('the journey closes', await page.isHidden('#pj-ov'), 'overlay stayed open');
+
+  // A trail that stops short of Sleeper's current owner means a trade we cannot see.
+  // Saying so is the point; a confident wrong chain would be worse than none.
+  await openJourney(F.MISMATCH_PICK);
+  await page.waitForSelector('#pj-ov:not(.hidden) .pj-track', { timeout: 15000 });
+  const mTxt = (await page.textContent('#pj-ov')) || '';
+  check('an incomplete chain says so instead of guessing', /don't account for|incomplete/.test(mTxt), mTxt.replace(/\s+/g, ' ').slice(0, 260));
+  // The timeline must not assert a current holder the trail can't support while the
+  // warning underneath names a different one.
+  check('it does not claim a holder it cannot support', /Last seen with/.test(mTxt) && !/Held by/.test(mTxt), mTxt.replace(/\s+/g, ' ').slice(0, 260));
+  await page.click('#pj-ov .mcl');
+
+  // Pick rows in trade cards are the way in, and must work without a mouse.
+  const pjRows = await page.$$eval('.pj-clickable', rs => rs.map(r => ({ role: r.getAttribute('role'), tab: r.getAttribute('tabindex') })));
+  check('pick rows are an entry point', pjRows.length > 0, 'no tappable pick rows rendered');
+  check('pick rows are reachable by keyboard', pjRows.every(r => r.role === 'button' && r.tab === '0'), JSON.stringify(pjRows.slice(0, 3)));
 
   // --- other tabs must render too ---
   for (const [tab, sel, label] of [['Trades', '#sec-eval', 'Trade evaluator'], ['History', '#sec-champs', 'History']]) {

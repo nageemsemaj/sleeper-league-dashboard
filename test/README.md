@@ -55,6 +55,12 @@ week, one trade, one FAAB claim, a traded future pick, and a completed rookie dr
 | Unpriced assets are admitted, not zeroed | a missing player reading as a lopsided trade |
 | Both value sources carry a working link | a source doing real work going uncredited |
 | The DynastyProcess link is labelled, rel=noopener | an unlabelled or unsafe outbound link |
+| Every real hop shown, no-op rows are not | Sleeper's same-roster rows read as trades |
+| The chain is ordered oldest first | unsorted API order reading as the pick's life |
+| A complete chain is not flagged as broken | the consistency check crying wolf |
+| An incomplete chain says so | a confident chain built on missing trades |
+| It claims no holder it cannot support | the timeline contradicting its own warning |
+| Pick rows are reachable by keyboard | a click handler on a plain div |
 
 ## Adding a case
 
@@ -62,6 +68,11 @@ Prefer asserting something a **user would notice**. The column-visibility checks
 because a CSS rule once hid the Luck column on phones, which no logic test would have
 found. The playoff-odds width check exists for the same reason: the Status tag is the
 point of that table, and it was scrolling off a phone screen while every logic test passed.
+
+The transactions route serves trades for the league under test only. Returning them
+for the previous league too replays the same pick hops, and a pick chain then doubles
+back on itself and invents gaps between the copies. The app dedupes by transaction id
+as well, but the fixture should not manufacture the problem in the first place.
 
 `data/second-opinion.json` in the repo is keyed by real Sleeper ids, so the suite
 serves `fixtures.secondOpinion` instead, keyed by the fixture's own player ids. The
